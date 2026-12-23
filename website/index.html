@@ -1546,7 +1546,7 @@
                 </div>
             </div>
             <div class="hero-foot">
-                <p><span data-version>Version 26.5</span><br>Windows · Linux · QR Code mobile</p>
+                <p><span data-version>Version 26.13</span><br>Windows · Linux · Android · iPhone par navigateur</p>
                 <div class="scroll-cue" aria-hidden="true"><span>Faites défiler</span><i></i></div>
                 <button class="media-toggle" type="button" aria-label="Mettre la vidéo de fond en pause"
                     data-media-toggle>
@@ -1669,9 +1669,9 @@
                             <div class="legend" aria-hidden="true"><span><b>OpenCam</b>
                                     &lt;&nbsp;20&nbsp;ms</span><span>Alternatives 40–150&nbsp;ms</span></div>
                             <h3>Une image en retard est jetée, pas attendue</h3>
-                            <p>La vidéo voyage en UDP. Une image arrivée trop tard est abandonnée au lieu de bloquer les
-                                suivantes&nbsp;: pas de gel suivi d’une accélération comme avec les flux TCP.</p>
-                            <code class="src">core-protocol/src/packet.rs</code>
+                            <p>Si le Wi-Fi ralentit, l’app Android saute les images en retard et baisse la qualité,
+                                au lieu de laisser le décalage s’accumuler.</p>
+                            <code class="src">android/…/FlowControl.kt</code>
                         </article>
                         <article class="tile tile-b" data-reveal style="--d:1">
                             <div class="tile-fig">Auto</div>
@@ -1688,12 +1688,12 @@
                         <article class="tile tile-d" data-reveal style="--d:1">
                             <div class="tile-fig mono">/dev/video10</div>
                             <h3>Une vraie webcam pour le système</h3>
-                            <p><code>v4l2loopback</code> sous Linux, caméra virtuelle Media Foundation sous Windows.</p>
+                            <p><code>v4l2loopback</code> sous Linux, caméra virtuelle DirectShow sous Windows.</p>
                             <code class="src">vcam-sink/src/linux.rs</code>
                         </article>
                         <article class="tile tile-e" data-reveal style="--d:2">
-                            <div class="tile-fig">100&nbsp;%</div>
-                            <h3>Rust, natif de bout en bout</h3>
+                            <div class="tile-fig">Natif</div>
+                            <h3>Rust sur PC, Kotlin sur Android</h3>
                             <p>Ni Flutter, ni Electron. Encodage matériel sur le téléphone, qui chauffe moins.</p>
                         </article>
                     </div>
@@ -1774,9 +1774,9 @@
             <section class="section" id="telecharger" aria-labelledby="telecharger-titre">
                 <div class="wrap">
                     <div class="section-head">
-                        <span class="eyebrow" data-reveal data-version>Version 26.5</span>
+                        <span class="eyebrow" data-reveal data-version>Version 26.13</span>
                         <h2 id="telecharger-titre" data-reveal style="--d:1">Télécharger <em>OpenCam.</em></h2>
-                        <p data-reveal style="--d:2">Installez la régie sur votre ordinateur. Aucune application à télécharger sur votre téléphone.</p>
+                        <p data-reveal style="--d:2">Installez la régie sur votre ordinateur. Ajoutez l’app sur Android, ou utilisez le navigateur sur iPhone.</p>
                     </div>
                     <div class="dl-grid">
                         <article class="dl" data-os="windows" data-reveal>
