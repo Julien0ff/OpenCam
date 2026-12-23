@@ -65,35 +65,52 @@ fn ivf_header(w: usize, h: usize) -> Vec<u8> {
     out
 }
 
-/// Indique si ce mode décode vraiment une petite vidéo sur ce PC.
-fn works(backend: Backend) -> io::Result<bool> {
+/// Vérifie que ce mode décode vraiment une petite vidéo sur ce PC, sinon dit pourquoi.
+fn check(backend: Backend) -> Result<(), String> {
     let mut child = command(backend)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
     let (w, h) = PROBE_SIZE;
     let mut input = ivf_header(w, h);
     input.extend((PROBE.len() as u32).to_le_bytes());
     input.extend(0u64.to_le_bytes());
     input.extend(PROBE);
     let mut stdin = child.stdin.take().expect("entrée demandée");
-    let mut stdout = child.stdout.take().expect("sortie demandée");
-    let _ = stdin.write_all(&input);
+    let stdout = child.stdout.take().expect("sortie demandée");
+    let stderr = child.stderr.take().expect("erreurs demandées");
+    fn collect(mut from: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            let _ = from.read_to_end(&mut out);
+            out
+        })
+    }
+    let (picture, errors) = (collect(stdout), collect(stderr));
+    let written = stdin.write_all(&input);
     drop(stdin);
-    let reader = std::thread::spawn(move || {
-        let mut out = Vec::new();
-        let _ = stdout.read_to_end(&mut out);
-        out.len()
-    });
     let start = Instant::now();
-    while child.try_wait()?.is_none() {
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
+        }
         if start.elapsed() > Duration::from_secs(5) {
             let _ = child.kill();
         }
         std::thread::sleep(Duration::from_millis(10));
+    };
+    let received = picture.join().unwrap_or_default().len();
+    if received >= w * h * 3 / 2 {
+        return Ok(());
     }
-    Ok(reader.join().unwrap_or(0) >= w * h * 3 / 2)
+    let errors = errors.join().unwrap_or_default();
+    Err(format!(
+        "{received} octets en {:.1?}, {status}, envoi {written:?} : {}",
+        start.elapsed(),
+        String::from_utf8_lossy(&errors).trim(),
+    ))
 }
 
 /// Meilleur mode de ce PC, ou `None` si ffmpeg est absent. Cherché une seule fois.
@@ -104,7 +121,13 @@ pub fn best_backend() -> Option<Backend> {
             .iter()
             .map(|name| Backend::Hardware(name))
             .chain([Backend::Software])
-            .find(|backend| works(*backend).unwrap_or(false));
+            .find(|backend| match check(*backend) {
+                Ok(()) => true,
+                Err(reason) => {
+                    tracing::info!("Décodage {backend:?} indisponible : {reason}");
+                    false
+                }
+            });
         match found {
             Some(backend) => tracing::info!("Décodage vidéo : {backend:?}"),
             None => tracing::error!("Décodage vidéo impossible : ffmpeg est introuvable ou incomplet"),
@@ -211,7 +234,10 @@ pub(crate) mod tests {
 
     #[test]
     fn every_picture_comes_out_without_waiting_for_the_next_one() {
-        let Some(best) = best_backend() else { panic!("ffmpeg est nécessaire à ce test") };
+        let Some(best) = best_backend() else { 
+            let reasons: Vec<_> = ACCELERATIONS.iter().map(|n| Backend::Hardware(n)).chain([Backend::Software]).map(check).collect();
+            panic!("ffmpeg est nécessaire à ce test : {reasons:#?}")
+         };
         for backend in [best, Backend::Software] {
             let (tx, rx) = channel();
             let mut decoder = Decoder::start(backend, 320, 240, move |frame| {
