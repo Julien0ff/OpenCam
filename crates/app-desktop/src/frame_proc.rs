@@ -45,7 +45,7 @@ pub fn upright_to_source(u: f32, v: f32, orientation: Orientation) -> (f32, f32)
 }
 
 /// Les deux pixels voisins (décalages en octets) et le poids du second, sur 256.
-type Tap = (usize, usize, u32);
+pub type Tap = (usize, usize, u32);
 
 /// Prépare l'échantillonnage d'un axe. `position` donne la coordonnée source entre 0 et 1.
 fn taps(out_len: usize, src_len: usize, stride: usize, position: impl Fn(f32) -> f32) -> Vec<Tap> {
@@ -58,6 +58,45 @@ fn taps(out_len: usize, src_len: usize, stride: usize, position: impl Fn(f32) ->
             (i0 * stride, i1 * stride, ((p - i0 as f32) * 256.0) as u32)
         })
         .collect()
+}
+
+/// Échantillonnage d'un plan d'image. Chaque axe de sortie suit un seul axe source :
+/// lignes et colonnes se préparent à part.
+pub struct Axes {
+    pub cols: Vec<Tap>,
+    pub rows: Vec<Tap>,
+}
+
+impl Axes {
+    /// `step` : octets par élément du plan source, `w` × `h` éléments.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        w: usize,
+        h: usize,
+        step: usize,
+        out_w: usize,
+        out_h: usize,
+        orientation: Orientation,
+        mirror_h: bool,
+        mirror_v: bool,
+        view: View,
+    ) -> Self {
+        let (x0, y0, extent) = view.window();
+        let upright_x = |t: f32| x0 + extent * if mirror_h { 1.0 - t } else { t };
+        let upright_y = |t: f32| y0 + extent * if mirror_v { 1.0 - t } else { t };
+        let row = w * step;
+        if matches!(orientation, Orientation::Deg90 | Orientation::Deg270) {
+            Self {
+                cols: taps(out_w, h, row, |t| upright_to_source(upright_x(t), 0.0, orientation).1),
+                rows: taps(out_h, w, step, |t| upright_to_source(0.0, upright_y(t), orientation).0),
+            }
+        } else {
+            Self {
+                cols: taps(out_w, w, step, |t| upright_to_source(upright_x(t), 0.0, orientation).0),
+                rows: taps(out_h, h, row, |t| upright_to_source(0.0, upright_y(t), orientation).1),
+            }
+        }
+    }
 }
 
 /// Applique la vue, la rotation et le miroir en une passe, avec interpolation bilinéaire :
@@ -80,23 +119,7 @@ pub fn process_frame(
 
     let turned = matches!(orientation, Orientation::Deg90 | Orientation::Deg270);
     let (out_w, out_h) = if turned { (h, w) } else { (w, h) };
-    let (x0, y0, extent) = view.window();
-    let upright_x = |t: f32| x0 + extent * if mirror_h { 1.0 - t } else { t };
-    let upright_y = |t: f32| y0 + extent * if mirror_v { 1.0 - t } else { t };
-
-    // Chaque axe de sortie suit un seul axe source : lignes et colonnes se préparent à part.
-    let row = w * 4;
-    let (cols, rows) = if turned {
-        (
-            taps(out_w, h, row, |t| upright_to_source(upright_x(t), 0.0, orientation).1),
-            taps(out_h, w, 4, |t| upright_to_source(0.0, upright_y(t), orientation).0),
-        )
-    } else {
-        (
-            taps(out_w, w, 4, |t| upright_to_source(upright_x(t), 0.0, orientation).0),
-            taps(out_h, h, row, |t| upright_to_source(0.0, upright_y(t), orientation).1),
-        )
-    };
+    let Axes { cols, rows } = Axes::new(w, h, 4, out_w, out_h, orientation, mirror_h, mirror_v, view);
 
     let mut out = vec![0u8; out_w * out_h * 4];
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 4);

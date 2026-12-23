@@ -19,6 +19,8 @@ pub struct Settings {
     pub vcam_output: Option<String>,
     pub show_face_frame: bool,
     pub devices: BTreeMap<String, DeviceSettings>,
+    /// Téléphones autorisés, par identifiant.
+    pub paired_phones: BTreeMap<String, crate::pairing::PairedPhone>,
 }
 
 impl Default for Settings {
@@ -28,6 +30,7 @@ impl Default for Settings {
             vcam_output: None,
             show_face_frame: true,
             devices: BTreeMap::new(),
+            paired_phones: BTreeMap::new(),
         }
     }
 }
@@ -254,6 +257,11 @@ mod tests {
             vcam_output: Some("/dev/video11".into()),
             show_face_frame: false,
             devices: [("web:abc".to_string(), device)].into(),
+            paired_phones: [(
+                "tel".to_string(),
+                crate::pairing::PairedPhone { name: "Pixel".into(), token_sha256: "abc".into() },
+            )]
+            .into(),
         }
     }
 

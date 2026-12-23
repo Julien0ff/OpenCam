@@ -241,6 +241,33 @@ impl DesktopStudioApp {
     }
 }
 
+impl DesktopStudioApp {
+    /// Téléphones autorisés à se connecter avec l'app.
+    fn paired_phones(&self, ui: &mut egui::Ui) {
+        let mut settings = self.state.settings.lock().unwrap();
+        if settings.paired_phones.is_empty() {
+            return;
+        }
+        ui.add_space(12.0);
+        ui.separator();
+        ui.label(egui::RichText::new("Téléphones associés").font(FontId::proportional(12.0)).color(INK_2));
+        let mut forgotten = None;
+        for (id, phone) in &settings.paired_phones {
+            ui.horizontal(|ui| {
+                ui.label(&phone.name);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Oublier").clicked() {
+                        forgotten = Some(id.clone());
+                    }
+                });
+            });
+        }
+        if let Some(id) = forgotten {
+            settings.paired_phones.remove(&id);
+        }
+    }
+}
+
 /// Visage suivi dans l'image affichée : centre et taille, entre 0 et 1.
 fn face_on_screen(cam: &ConnectedCamera) -> Option<(f32, f32, f32, f32)> {
     let face = cam.head_tracker.latest_metrics;
@@ -280,7 +307,7 @@ impl DesktopStudioApp {
         let bandwidth_kbps = *self.state.total_bandwidth_kbps.lock().unwrap();
         let is_mdns = *self.state.is_mdns_active.lock().unwrap();
         let server_ip = self.state.server_ip.lock().unwrap().clone();
-        let control_port = self.state.server_control_port;
+        let control_port = self.state.server_web_port;
         drop(cams_map);
 
         // ====================================================================
@@ -458,7 +485,7 @@ impl DesktopStudioApp {
 
                     // Bouton QR Code Sans Application (iOS / Android sans installation)
                     let qr_btn = egui::Button::new(
-                        egui::RichText::new("📱 Sans app (QR Code)")
+                        egui::RichText::new("Connecter un téléphone")
                             .font(FontId::proportional(12.5))
                             .color(INK),
                     )
@@ -523,7 +550,7 @@ impl DesktopStudioApp {
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
-                        egui::RichText::new(format!("Débit : {:.1} Mo/s", bandwidth_kbps / 8192.0))
+                        egui::RichText::new(format!("Débit : {:.1} Mbit/s", bandwidth_kbps / 1000.0))
                             .font(FontId::proportional(11.5))
                             .color(INK_3),
                     );
@@ -858,7 +885,7 @@ impl DesktopStudioApp {
                             c.device_info.device_name.clone(),
                             c.frame_width,
                             c.frame_height,
-                            c.latest_rgba_frame.clone(),
+                            c.latest_rgba_frame.clone().map(|f| (f, c.preview_size)),
                             face_on_screen(c),
                             c.latest_stats.as_ref().map(|s| s.fps).unwrap_or(0.0),
                             c.vcam_enabled,
@@ -873,8 +900,8 @@ impl DesktopStudioApp {
             match pgm_cam_data {
                 None => {
                     // Écran d'accueil avec QR Code direct (Zéro installation requise)
-                    let web_port = self.state.server_web_port;
-                    let mobile_url = format!("https://{}:{}", server_ip, web_port);
+                    let mobile_url = crate::pairing::web_address(&self.state);
+                    let qr_url = crate::pairing::connection_url(&self.state);
 
                     ui.centered_and_justified(|ui| {
                         ui.vertical_centered(|ui| {
@@ -895,7 +922,7 @@ impl DesktopStudioApp {
                                         ui.add_space(4.0);
                                         ui.label(
                                             egui::RichText::new(
-                                                "Scannez avec l'appareil photo de n'importe quel iPhone ou Android.",
+                                                "Dans l'app OpenCam, touchez « Ajouter un PC » et visez ce code. Sans l'app, visez-le avec l'appareil photo.",
                                             )
                                             .font(FontId::proportional(13.0))
                                             .color(INK_2),
@@ -903,7 +930,7 @@ impl DesktopStudioApp {
                                         ui.add_space(16.0);
 
                                         // QR Code haute résolution avec bordure contrastée
-                                        if let Some(qr_tex) = generate_qr_texture(ui.ctx(), &mobile_url) {
+                                        if let Some(qr_tex) = generate_qr_texture(ui.ctx(), &qr_url) {
                                             ui.image((qr_tex.id(), vec2(190.0, 190.0)));
                                         }
 
@@ -925,7 +952,7 @@ impl DesktopStudioApp {
                                         ui.add_space(12.0);
                                         ui.label(
                                             egui::RichText::new(
-                                                "• Aucun compte ni installation d'application requis\n• Fonctionne dans Safari (iOS) et Chrome (Android)\n• Ou utilisez l'application native OpenCam (mDNS)",
+                                                "Le téléphone et le PC doivent être sur le même réseau.\nSur Android, si le navigateur bloque la caméra, utilisez l'app ou Firefox.",
                                             )
                                             .font(FontId::proportional(12.0))
                                             .color(INK_3),
@@ -947,9 +974,10 @@ impl DesktopStudioApp {
                     vcam_device,
                 )) => {
                     let avail = ui.available_size();
-                    let aspect_ratio = 16.0 / 9.0;
-                    let target_w = (avail.x - 36.0).max(320.0);
-                    let target_h = (target_w / aspect_ratio).min(avail.y - 36.0);
+                    // Proportions de l'image : un téléphone tenu droit donne une image verticale
+                    let aspect_ratio = width.max(1) as f32 / height.max(1) as f32;
+                    let target_w = (avail.x - 36.0).max(160.0);
+                    let target_h = (target_w / aspect_ratio).min((avail.y - 36.0).max(90.0));
                     let final_w = target_h * aspect_ratio;
 
                     ui.vertical_centered(|ui| {
@@ -967,9 +995,9 @@ impl DesktopStudioApp {
                                 );
 
                                 // Rendu de la texture vidéo
-                                if let Some(frame_data) = maybe_frame {
+                                if let Some((frame_data, (preview_w, preview_h))) = maybe_frame {
                                     let color_image = ColorImage::from_rgba_unmultiplied(
-                                        [width as usize, height as usize],
+                                        [preview_w as usize, preview_h as usize],
                                         &frame_data,
                                     );
 
@@ -1138,11 +1166,10 @@ impl DesktopStudioApp {
         // Modal QR Code accessible à tout moment via le bouton du bandeau supérieur
         let mut show_qr = *self.state.show_qr_modal.lock().unwrap();
         if show_qr {
-            let server_ip = self.state.server_ip.lock().unwrap().clone();
-            let web_port = self.state.server_web_port;
-            let mobile_url = format!("https://{}:{}", server_ip, web_port);
+            let mobile_url = crate::pairing::web_address(&self.state);
+                    let qr_url = crate::pairing::connection_url(&self.state);
 
-            egui::Window::new("Connecter un smartphone sans application")
+            egui::Window::new("Connecter un smartphone")
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -1159,13 +1186,13 @@ impl DesktopStudioApp {
                         );
                         ui.add_space(4.0);
                         ui.label(
-                            egui::RichText::new("Aucune application requise : fonctionne directement dans Safari (iOS) ou Chrome (Android).")
+                            egui::RichText::new("Dans l'app OpenCam, touchez « Ajouter un PC » et visez ce code. Sans l'app, visez-le avec l'appareil photo : la page web s'ouvre.")
                                 .font(FontId::proportional(12.5))
                                 .color(INK_2),
                         );
                         ui.add_space(16.0);
 
-                        if let Some(qr_tex) = generate_qr_texture(ui.ctx(), &mobile_url) {
+                        if let Some(qr_tex) = generate_qr_texture(ui.ctx(), &qr_url) {
                             ui.image((qr_tex.id(), vec2(200.0, 200.0)));
                         }
 
@@ -1186,11 +1213,12 @@ impl DesktopStudioApp {
 
                         ui.add_space(12.0);
                         ui.label(
-                            egui::RichText::new("1. Connectez votre smartphone au même réseau Wi-Fi\n2. Ouvrez l'appareil photo du téléphone et visez le QR Code\n3. Appuyez sur « Démarrer la diffusion » dans la page")
+                            egui::RichText::new("Le téléphone et le PC doivent être sur le même réseau.")
                                 .font(FontId::proportional(12.0))
                                 .color(INK_3),
                         );
                     });
+                    self.paired_phones(ui);
                 });
             *self.state.show_qr_modal.lock().unwrap() = show_qr;
         }
@@ -1241,7 +1269,11 @@ mod tests {
         state.settings.lock().unwrap().vcam_name = "Salon".into();
         state.cameras.lock().unwrap().get_mut("a").unwrap().face_tracking.enabled = true;
         ingest_frame(&state, "a", vec![90; 64 * 36 * 4], 64, 36);
+        *state.show_qr_modal.lock().unwrap() = true;
+        let phone = crate::pairing::PairedPhone { name: "Pixel de test".into(), token_sha256: String::new() };
+        state.settings.lock().unwrap().paired_phones.insert("tel".into(), phone);
         let texts = draw(&state);
+        assert!(texts.contains("Pixel de test") && texts.contains("Oublier"), "{texts}");
         assert!(texts.contains("Nom de la caméra") && texts.contains("Salon"), "{texts}");
         #[cfg(target_os = "linux")]
         assert!(texts.contains("Sortie") && texts.contains("Copier la commande"), "{texts}");

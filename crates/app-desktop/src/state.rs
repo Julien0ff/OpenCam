@@ -2,6 +2,7 @@ use core_protocol::{
     CameraCapabilities, ControlCommand, DeviceInfo, FaceTrackingConfig, Orientation, StreamConfig,
     StreamStats,
 };
+use crate::identity::Identity;
 use crate::settings::Settings;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -38,6 +39,8 @@ pub struct ConnectedCamera {
 
     // Live video frame texture
     pub latest_rgba_frame: Option<Arc<Vec<u8>>>,
+    /// Taille de l'aperçu, parfois plus petit que l'image diffusée.
+    pub preview_size: (u32, u32),
     pub frame_width: u32,
     pub frame_height: u32,
     pub frame_count: u64,
@@ -81,6 +84,7 @@ impl ConnectedCamera {
             last_view: Default::default(),
             settings_key: None,
             latest_rgba_frame: None,
+            preview_size: (0, 0),
             frame_width: 1280,
             frame_height: 720,
             frame_count: 0,
@@ -124,13 +128,17 @@ pub struct AppState {
     pub selected_device_id: Arc<Mutex<Option<String>>>,
     pub available_vcam_devices: Arc<Mutex<Vec<LoopbackDeviceInfo>>>,
     pub server_ip: Arc<Mutex<String>>,
-    pub server_control_port: u16,
-    pub server_video_port: u16,
+    pub identity: Arc<Identity>,
+    pub pc_name: String,
+    /// Code d'association affiché dans le QR code.
+    pub pairing_code: Arc<Mutex<String>>,
     pub server_web_port: u16,
     pub show_qr_modal: Arc<Mutex<bool>>,
     pub is_mdns_active: Arc<Mutex<bool>>,
     pub total_bandwidth_kbps: Arc<Mutex<f32>>,
     pub settings: Arc<Mutex<Settings>>,
+    /// Téléphone coupé en pleine diffusion : identifiant, sortie et moment.
+    pub interrupted: Arc<Mutex<Option<(String, String, std::time::Instant)>>>,
 }
 
 impl Default for AppState {
@@ -140,15 +148,26 @@ impl Default for AppState {
             selected_device_id: Arc::new(Mutex::new(None)),
             available_vcam_devices: Arc::new(Mutex::new(Vec::new())),
             server_ip: Arc::new(Mutex::new(Self::detect_local_ip())),
-            server_control_port: core_protocol::DEFAULT_CONTROL_PORT,
-            server_video_port: core_protocol::DEFAULT_VIDEO_PORT,
+            identity: Arc::new(Identity::load_or_create(None).expect("création d'une clé")),
+            pc_name: pc_name(),
+            pairing_code: Arc::new(Mutex::new(crate::pairing::new_code())),
             server_web_port: 8766,
             show_qr_modal: Arc::new(Mutex::new(false)),
             is_mdns_active: Arc::new(Mutex::new(false)),
             total_bandwidth_kbps: Arc::new(Mutex::new(0.0)),
             settings: Arc::default(),
+            interrupted: Arc::default(),
         }
     }
+}
+
+fn pc_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "OpenCam".to_string())
 }
 
 impl AppState {

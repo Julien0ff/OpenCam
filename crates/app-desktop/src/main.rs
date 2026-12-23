@@ -1,17 +1,21 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app_link;
 mod face_detect;
 mod frame_proc;
+mod identity;
 mod logs;
 mod network;
+mod pairing;
 mod pipeline;
 mod settings;
 mod state;
 mod ui;
+mod video_decoder;
 mod web_server;
+mod yuv;
 
 use state::AppState;
-use std::net::SocketAddr;
 use tracing::info;
 use ui::DesktopStudioApp;
 
@@ -106,7 +110,11 @@ fn main() -> Result<(), anyhow::Error> {
 
     info!("Starting OpenCam Studio...");
 
-    let state = AppState::default();
+    let data_dir = settings::data_dir();
+    let state = AppState {
+        identity: std::sync::Arc::new(identity::Identity::load_or_create(data_dir.as_deref())?),
+        ..AppState::default()
+    };
     let settings_path = settings::Settings::default_path();
     if let Some(path) = &settings_path {
         *state.settings.lock().unwrap() = settings::Settings::load(path);
@@ -152,35 +160,21 @@ fn main() -> Result<(), anyhow::Error> {
 
     let _guard = rt.enter();
 
-    // 4. Start mDNS broadcaster
-    let _mdns = network::start_mdns_broadcaster(state.clone(), state.server_control_port);
+    // 4. Annonce sur le réseau local
+    let _mdns = network::start_mdns_broadcaster(&state)
+        .inspect_err(|e| tracing::warn!("Annonce sur le réseau impossible : {e}"));
 
-    // 5. Start TCP Control RPC Server
-    let control_addr: SocketAddr = format!("0.0.0.0:{}", state.server_control_port).parse()?;
-    let control_state = state.clone();
-    rt.spawn(async move {
-        if let Err(e) = network::run_control_server(control_state, control_addr).await {
-            tracing::error!("Control server error: {}", e);
-        }
-    });
+    // Le choix du décodeur prend un instant : fait d'avance, la première image n'attend pas
+    std::thread::spawn(video_decoder::best_backend);
 
-    // 6. Start UDP Video Stream Receiver
-    let video_state = state.clone();
-    let video_port = state.server_video_port;
-    rt.spawn(async move {
-        if let Err(e) = network::run_video_receiver(video_state, video_port).await {
-            tracing::error!("Video receiver error: {}", e);
-        }
-    });
-
-    // 7. Start HTML5 Mobile Web Streaming Server (No-App mode)
+    // 5. Serveur chiffré : page web et app Android
     let web_state = state.clone();
     let web_port = state.server_web_port;
     rt.spawn(async move {
         web_server::start_web_server(web_state, web_port).await;
     });
 
-    // 8. Launch egui Studio UI on the genuine OS main thread (using OpenGL/glow)
+    // 6. Launch egui Studio UI on the genuine OS main thread (using OpenGL/glow)
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])

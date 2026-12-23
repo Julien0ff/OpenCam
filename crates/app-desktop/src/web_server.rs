@@ -17,37 +17,44 @@ use tracing::{error, info, warn};
 
 static CLIENT_COUNTER: AtomicU64 = AtomicU64::new(1);
 
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/", get(serve_camera_page))
+        .route("/ws", get(ws_handler))
+        .route("/app", get(app_handler))
+        .with_state(state)
+}
+
+async fn app_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> impl axum::response::IntoResponse {
+    ws.on_upgrade(move |socket| crate::app_link::handle_phone(socket, state))
+}
+
 pub async fn start_web_server(state: AppState, port: u16) {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let local_ip = state.server_ip.lock().unwrap().clone();
-    let app = Router::new()
-        .route("/", get(serve_camera_page))
-        .route("/ws", get(ws_handler))
-        .with_state(state);
+    let identity = state.identity.clone();
+    let app = router(state);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
 
-    // Generate self-signed TLS certificate so mobile browsers allow getUserMedia()
-    let mut san = vec!["localhost".to_string(), "127.0.0.1".to_string()];
+    // Les navigateurs n'ouvrent la caméra que sur une page chiffrée
+    let mut names = vec!["localhost".to_string(), "127.0.0.1".to_string()];
     if local_ip != "0.0.0.0" && local_ip != "127.0.0.1" {
-        san.push(local_ip.clone());
+        names.push(local_ip.clone());
     }
 
-    match rcgen::generate_simple_self_signed(san) {
-        Ok(certified_key) => {
-            let cert_der = certified_key.cert.der().to_vec();
-            let key_der = certified_key.key_pair.serialize_der();
-            match axum_server::tls_rustls::RustlsConfig::from_der(vec![cert_der], key_der).await {
+    match identity.certificate(crate::settings::data_dir().as_deref(), names) {
+        Ok(cert) => {
+            match axum_server::tls_rustls::RustlsConfig::from_der(vec![cert], identity.key_der()).await {
                 Ok(tls_config) => {
-                    info!(
-                        "OpenCam HTTPS Web Camera Server starting on https://{}:{}",
-                        local_ip, port
-                    );
-                    if let Err(e) = axum_server::bind_rustls(addr, tls_config)
-                        .serve(app.into_make_service())
-                        .await
+                    info!("Serveur chiffré : https://{}:{}", local_ip, port);
+                    // Sans délai d'envoi : les accusés de réception règlent le débit du téléphone
+                    let acceptor = axum_server::tls_rustls::RustlsAcceptor::new(tls_config)
+                        .acceptor(axum_server::accept::NoDelayAcceptor);
+                    if let Err(e) =
+                        axum_server::bind(addr).acceptor(acceptor).serve(app.into_make_service()).await
                     {
-                        error!("HTTPS web server error: {}", e);
+                        error!("Serveur chiffré arrêté : {}", e);
                     }
                     return;
                 }
