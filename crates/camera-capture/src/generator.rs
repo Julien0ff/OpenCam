@@ -2,7 +2,7 @@
 //! Generates real, live 30/60 FPS frames with timestamps, human subject simulation,
 //! face tracking with distance-based auto-framing, and applied video adjustments.
 
-use crate::face_tracking::HeadTracker;
+use crate::face_tracking::{FaceBox, HeadTracker};
 use core_protocol::{FaceMetrics, FaceTrackingConfig, Orientation};
 use std::time::Instant;
 
@@ -66,10 +66,14 @@ impl DynamicFrameGenerator {
         let simulated_face_w = simulated_face_h * 0.75;
 
         // Update head tracker
-        let (crop_cx, crop_cy, auto_zoom) = self.tracker.update(
-            Some((simulated_head_x, simulated_head_y, simulated_face_w, simulated_face_h)),
-            dt,
-        );
+        self.tracker.observe(&[FaceBox {
+            cx: simulated_head_x,
+            cy: simulated_head_y,
+            w: simulated_face_w,
+            h: simulated_face_h,
+            score: 1.0,
+        }]);
+        let (crop_cx, crop_cy, auto_zoom) = self.tracker.step(dt);
 
         let active_zoom = if self.tracker.config.enabled {
             auto_zoom

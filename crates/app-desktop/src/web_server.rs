@@ -11,7 +11,6 @@ use axum::{
 use core_protocol::{CameraCapabilities, CameraInfo, ControlCommand, DeviceInfo, StreamStats};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::mpsc;
 use tracing::{error, info, warn};
@@ -176,81 +175,16 @@ async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
                         total_bytes_since_check += bytes_len;
                         frames_since_check += 1;
 
-                        // Décode l'image JPEG hors du thread async Tokio pour éviter toute latence
-                        let decoded = tokio::task::spawn_blocking(move || {
-                            image::load_from_memory(&bytes).ok().map(|dyn_img| {
-                                let rgba_img = dyn_img.to_rgba8();
-                                let (w, h) = rgba_img.dimensions();
-                                (rgba_img.into_raw(), w, h)
-                            })
-                        })
-                        .await
-                        .ok()
-                        .flatten();
-
-                        if let Some((raw_rgba, w, h)) = decoded {
-                            let mut cams = app_state.cameras.lock().unwrap();
-                            if let Some(cam) = cams.get_mut(&client_id) {
-                                let dt = cam.last_frame_time.elapsed().as_secs_f32().clamp(0.005, 0.2);
-                                cam.head_tracker.config = cam.face_tracking.clone();
-                                let detected = if cam.face_tracking.enabled {
-                                    crate::frame_proc::detect_face_bbox(&raw_rgba, w as usize, h as usize)
-                                } else {
-                                    None
-                                };
-                                let (cx, cy, mut track_zoom) = cam.head_tracker.update(detected, dt);
-                                if cam.face_tracking.enabled && detected.is_some() {
-                                    let min_framing_zoom = match cam.face_tracking.framing_mode {
-                                        core_protocol::FramingMode::HeadAndShoulders => 1.35,
-                                        core_protocol::FramingMode::Torso => 1.22,
-                                        core_protocol::FramingMode::GroupWide => 1.12,
-                                    };
-                                    track_zoom = track_zoom.max(min_framing_zoom);
-                                }
-                                let effective_zoom = (cam.zoom * track_zoom).clamp(1.0, 8.0);
-
-                                let (proc_rgba, proc_w, proc_h) = crate::frame_proc::process_frame(
-                                    &raw_rgba,
-                                    w as usize,
-                                    h as usize,
-                                    cam.orientation,
-                                    cam.mirror_h,
-                                    cam.mirror_v,
-                                    effective_zoom,
-                                    cx,
-                                    cy,
-                                );
-
-                                let pw = proc_w as u32;
-                                let ph = proc_h as u32;
-                                let proc_arc = Arc::new(proc_rgba);
-
-                                cam.frame_width = pw;
-                                cam.frame_height = ph;
-                                cam.latest_rgba_frame = Some(proc_arc.clone());
-                                cam.last_frame_time = Instant::now();
-                                cam.frame_count += 1;
-
-                                // Si la diffusion vers la webcam virtuelle est active, injecte la frame
-                                if cam.vcam_enabled {
-                                    let dev_path = cam.selected_vcam_device.clone();
-                                    if let Some(ref mut sink) = cam.vcam_sink {
-                                        if sink.config().map(|c| (c.width, c.height)) != Some((pw, ph)) {
-                                            let _ = sink.open(vcam_sink::VcamConfig {
-                                                device_path: dev_path,
-                                                width: pw,
-                                                height: ph,
-                                                fps: 30,
-                                                format: core_protocol::PixelFormat::YUYV,
-                                            });
-                                        }
-                                        // Conversion RGBA vers YUYV pour vcam
-                                        let yuyv = rgba_to_yuyv(&proc_arc, proc_w, proc_h);
-                                        let _ = sink.write_frame(&yuyv);
-                                    }
-                                }
+                        // Décodage et cadrage hors du fil réseau, pour ne pas bloquer les autres connexions
+                        let (state, id) = (app_state.clone(), client_id.clone());
+                        let _ = tokio::task::spawn_blocking(move || {
+                            if let Ok(img) = image::load_from_memory(&bytes) {
+                                let rgba = img.into_rgba8();
+                                let (w, h) = rgba.dimensions();
+                                crate::pipeline::ingest_frame(&state, &id, rgba.into_raw(), w, h);
                             }
-                        }
+                        })
+                        .await;
 
                         // Mise à jour périodique des statistiques (FPS / débit)
                         if last_fps_check.elapsed().as_secs_f32() >= 1.0 {
@@ -284,10 +218,17 @@ async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
                     Ok(Message::Text(txt)) => {
                         // Réception de métadonnées de l'appareil (ex: nom du smartphone)
                         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
-                            if let Some(dev_name) = v.get("device_name").and_then(|s| s.as_str()) {
-                                let mut cams = app_state.cameras.lock().unwrap();
-                                if let Some(cam) = cams.get_mut(&client_id) {
-                                    cam.device_info.device_name = dev_name.to_string();
+                            let settings = app_state.settings.lock().unwrap().clone();
+                            let mut cams = app_state.cameras.lock().unwrap();
+                            if let Some(cam) = cams.get_mut(&client_id) {
+                                if let Some(name) = v.get("device_name").and_then(|s| s.as_str()) {
+                                    cam.device_info.device_name = name.chars().take(60).collect();
+                                }
+                                // Identifiant gardé par le navigateur : il retrouve les réglages du téléphone
+                                if let Some(key) = v.get("device_id").and_then(|s| s.as_str()) {
+                                    if !key.is_empty() && key.len() <= 64 {
+                                        cam.restore_settings(format!("web:{key}"), &settings);
+                                    }
                                 }
                             }
                         }
@@ -309,48 +250,6 @@ async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
     if selected.as_deref() == Some(&client_id) {
         *selected = cams.keys().next().cloned();
     }
-}
-
-/// Convertit un buffer RGBA en buffer YUYV (4:2:2) standard pour les webcams virtuelles.
-fn rgba_to_yuyv(rgba: &[u8], width: usize, height: usize) -> Vec<u8> {
-    let mut yuyv = vec![0u8; width * height * 2];
-    let num_pairs = (width * height) / 2;
-
-    for i in 0..num_pairs {
-        let px1_idx = i * 2 * 4;
-        let px2_idx = (i * 2 + 1) * 4;
-
-        if px2_idx + 3 >= rgba.len() {
-            break;
-        }
-
-        let r1 = rgba[px1_idx] as f32;
-        let g1 = rgba[px1_idx + 1] as f32;
-        let b1 = rgba[px1_idx + 2] as f32;
-
-        let r2 = rgba[px2_idx] as f32;
-        let g2 = rgba[px2_idx + 1] as f32;
-        let b2 = rgba[px2_idx + 2] as f32;
-
-        // RGB to YUV formula
-        let y1 = (0.299 * r1 + 0.587 * g1 + 0.114 * b1).clamp(0.0, 255.0) as u8;
-        let y2 = (0.299 * r2 + 0.587 * g2 + 0.114 * b2).clamp(0.0, 255.0) as u8;
-
-        let r_avg = (r1 + r2) * 0.5;
-        let g_avg = (g1 + g2) * 0.5;
-        let b_avg = (b1 + b2) * 0.5;
-
-        let u = (-0.1687 * r_avg - 0.3313 * g_avg + 0.5 * b_avg + 128.0).clamp(0.0, 255.0) as u8;
-        let v = (0.5 * r_avg - 0.4187 * g_avg - 0.0813 * b_avg + 128.0).clamp(0.0, 255.0) as u8;
-
-        let out_idx = i * 4;
-        yuyv[out_idx] = y1;
-        yuyv[out_idx + 1] = u;
-        yuyv[out_idx + 2] = y2;
-        yuyv[out_idx + 3] = v;
-    }
-
-    yuyv
 }
 
 /// Page Web servie aux smartphones scannant le QR code.
@@ -452,6 +351,16 @@ const CAMERA_PAGE_HTML: &str = r##"<!DOCTYPE html>
             const ua = navigator.userAgent;
             const deviceName = /iPhone/.test(ua) ? "iPhone (Web)" : /iPad/.test(ua) ? "iPad (Web)" : /Android/.test(ua) ? "Android (Web)" : "Smartphone (Web)";
 
+            // Identifiant gardé par ce navigateur, pour que le PC retrouve les réglages du téléphone
+            let deviceId = "";
+            try {
+                deviceId = localStorage.getItem("opencam-device-id") || "";
+                if (!deviceId) {
+                    deviceId = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
+                    localStorage.setItem("opencam-device-id", deviceId);
+                }
+            } catch (_) {}
+
             startBtn.addEventListener("click", () => {
                 startOverlay.style.display = "none";
                 initCamera();
@@ -537,7 +446,7 @@ const CAMERA_PAGE_HTML: &str = r##"<!DOCTYPE html>
                 ws.onopen = () => {
                     statusDot.className = "dot";
                     statusText.textContent = "En direct";
-                    ws.send(JSON.stringify({ device_name: deviceName }));
+                    ws.send(JSON.stringify({ device_name: deviceName, device_id: deviceId }));
                     startStreamingLoop();
                 };
 

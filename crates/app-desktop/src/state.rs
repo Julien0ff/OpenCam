@@ -2,6 +2,7 @@ use core_protocol::{
     CameraCapabilities, ControlCommand, DeviceInfo, FaceTrackingConfig, Orientation, StreamConfig,
     StreamStats,
 };
+use crate::settings::Settings;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use vcam_sink::{LoopbackDeviceInfo, VirtualCameraSink};
@@ -24,6 +25,16 @@ pub struct ConnectedCamera {
     pub torch_enabled: bool,
     pub face_tracking: FaceTrackingConfig,
     pub head_tracker: camera_capture::face_tracking::HeadTracker,
+    /// Détection de visage, démarrée à la première utilisation.
+    pub face_worker: Option<crate::face_detect::FaceWorker>,
+    /// Dernière avancée du cadrage.
+    pub last_step_time: std::time::Instant,
+    /// Orientation prise en compte par le suivi en cours.
+    pub tracked_orientation: Orientation,
+    /// Vue appliquée à la dernière image, pour y placer le cadre du visage.
+    pub last_view: crate::frame_proc::View,
+    /// Clé des réglages de ce téléphone, s'il s'est identifié.
+    pub settings_key: Option<String>,
 
     // Live video frame texture
     pub latest_rgba_frame: Option<Arc<Vec<u8>>>,
@@ -64,6 +75,11 @@ impl ConnectedCamera {
             torch_enabled: false,
             face_tracking: FaceTrackingConfig::default(),
             head_tracker: camera_capture::face_tracking::HeadTracker::default(),
+            face_worker: None,
+            last_step_time: std::time::Instant::now(),
+            tracked_orientation: Orientation::Deg0,
+            last_view: Default::default(),
+            settings_key: None,
             latest_rgba_frame: None,
             frame_width: 1280,
             frame_height: 720,
@@ -76,6 +92,24 @@ impl ConnectedCamera {
             #[cfg(not(target_os = "windows"))]
             selected_vcam_device: "/dev/video10".to_string(),
         }
+    }
+
+    /// Reprend la sortie choisie et les réglages enregistrés pour ce téléphone.
+    pub fn restore_settings(&mut self, key: String, settings: &Settings) {
+        if let Some(output) = &settings.vcam_output {
+            self.selected_vcam_device = output.clone();
+        }
+        if let Some(saved) = settings.devices.get(&key) {
+            saved.apply(self);
+            self.send_command(ControlCommand::SetZoom { factor: self.zoom });
+            self.send_command(ControlCommand::SetMirror {
+                horizontal: self.mirror_h,
+                vertical: self.mirror_v,
+            });
+            self.send_command(ControlCommand::SetOrientation { orientation: self.orientation });
+            self.send_command(ControlCommand::SetFaceTracking(self.face_tracking.clone()));
+        }
+        self.settings_key = Some(key);
     }
 
     pub fn send_command(&self, cmd: ControlCommand) {
@@ -96,6 +130,7 @@ pub struct AppState {
     pub show_qr_modal: Arc<Mutex<bool>>,
     pub is_mdns_active: Arc<Mutex<bool>>,
     pub total_bandwidth_kbps: Arc<Mutex<f32>>,
+    pub settings: Arc<Mutex<Settings>>,
 }
 
 impl Default for AppState {
@@ -111,6 +146,7 @@ impl Default for AppState {
             show_qr_modal: Arc::new(Mutex::new(false)),
             is_mdns_active: Arc::new(Mutex::new(false)),
             total_bandwidth_kbps: Arc::new(Mutex::new(0.0)),
+            settings: Arc::default(),
         }
     }
 }

@@ -5,12 +5,13 @@
 //! and streams YUY2 frames via Windows Shared Memory (`Local\OpenCamVirtualCameraFrame`)
 //! so apps like Discord, Chrome, OBS, and Zoom can select "OpenCam Virtual Camera".
 
-use crate::{VcamConfig, VcamError, VirtualCameraSink};
+use crate::{clean_vcam_name, VcamConfig, VcamError, VirtualCameraSink, DEFAULT_VCAM_NAME};
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use tracing::{info, warn};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Memory::{
@@ -26,7 +27,12 @@ const VCAM_DLL_BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/opencam_
 
 const CLSID_OPENCAM_VCAM: &str = "{7A4B9C12-3E5F-4A8B-9C1D-2E3F4A5B6C7D}";
 const CLSID_VIDEO_INPUT_DEVICE_CATEGORY: &str = "{860BB310-5D01-11d0-BD3B-00A0C911CE86}";
-const FILTER_FRIENDLY_NAME: &str = "OpenCam Virtual Camera";
+/// Nom sous lequel la caméra est enregistrée, repris à chaque ouverture.
+static CAMERA_NAME: Mutex<Option<String>> = Mutex::new(None);
+
+fn camera_name() -> String {
+    CAMERA_NAME.lock().unwrap().clone().unwrap_or_else(|| DEFAULT_VCAM_NAME.to_string())
+}
 
 const SHARED_MEM_NAME: &str = "Local\\OpenCamVirtualCameraFrame";
 const SHARED_MAGIC: u32 = 0x4F43_414D; // "OCAM"
@@ -97,9 +103,17 @@ fn vcam_dll_install_path() -> PathBuf {
     base.join("OpenCam").join("opencam_vcam.dll")
 }
 
+/// Renames the camera and registers it under its new name.
+/// Apps that are already running only see the new name after a restart.
+pub fn set_camera_name(name: &str) -> Result<(), VcamError> {
+    *CAMERA_NAME.lock().unwrap() = Some(clean_vcam_name(name));
+    ensure_virtual_camera_registered()
+}
+
 /// Extracts `opencam_vcam.dll` and registers it in HKCU (no admin privileges needed)
 /// so Discord, Chrome, OBS, and Zoom can discover "OpenCam Virtual Camera".
 pub fn ensure_virtual_camera_registered() -> Result<(), VcamError> {
+    let name = camera_name();
     let dll_path = vcam_dll_install_path();
     if let Some(parent) = dll_path.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -131,38 +145,38 @@ pub fn ensure_virtual_camera_registered() -> Result<(), VcamError> {
         CLSID_VIDEO_INPUT_DEVICE_CATEGORY, CLSID_OPENCAM_VCAM
     );
 
-    set_hkcu_reg_sz(&clsid_key, None, FILTER_FRIENDLY_NAME).map_err(|e| {
+    set_hkcu_reg_sz(&clsid_key, None, &name).map_err(|e| {
         VcamError::DeviceOpenFailed {
-            device: FILTER_FRIENDLY_NAME.to_string(),
+            device: name.clone(),
             source: e,
         }
     })?;
     set_hkcu_reg_sz(&inproc_key, None, &dll_str).map_err(|e| {
         VcamError::DeviceOpenFailed {
-            device: FILTER_FRIENDLY_NAME.to_string(),
+            device: name.clone(),
             source: e,
         }
     })?;
     set_hkcu_reg_sz(&inproc_key, Some("ThreadingModel"), "Both").map_err(|e| {
         VcamError::DeviceOpenFailed {
-            device: FILTER_FRIENDLY_NAME.to_string(),
+            device: name.clone(),
             source: e,
         }
     })?;
-    set_hkcu_reg_sz(&instance_key, Some("FriendlyName"), FILTER_FRIENDLY_NAME).map_err(|e| {
+    set_hkcu_reg_sz(&instance_key, Some("FriendlyName"), &name).map_err(|e| {
         VcamError::DeviceOpenFailed {
-            device: FILTER_FRIENDLY_NAME.to_string(),
+            device: name.clone(),
             source: e,
         }
     })?;
     set_hkcu_reg_sz(&instance_key, Some("CLSID"), CLSID_OPENCAM_VCAM).map_err(|e| {
         VcamError::DeviceOpenFailed {
-            device: FILTER_FRIENDLY_NAME.to_string(),
+            device: name.clone(),
             source: e,
         }
     })?;
 
-    info!("Registered '{}' at {}", FILTER_FRIENDLY_NAME, dll_str);
+    info!("Registered '{}' at {}", name, dll_str);
     Ok(())
 }
 
@@ -227,7 +241,7 @@ impl VirtualCameraSink for WindowsMfVirtualCameraSink {
         };
         if h_map.is_null() {
             return Err(VcamError::DeviceOpenFailed {
-                device: FILTER_FRIENDLY_NAME.to_string(),
+                device: DEFAULT_VCAM_NAME.to_string(),
                 source: std::io::Error::last_os_error(),
             });
         }
@@ -239,7 +253,7 @@ impl VirtualCameraSink for WindowsMfVirtualCameraSink {
                 CloseHandle(h_map);
             }
             return Err(VcamError::DeviceOpenFailed {
-                device: FILTER_FRIENDLY_NAME.to_string(),
+                device: DEFAULT_VCAM_NAME.to_string(),
                 source: err,
             });
         }
@@ -321,6 +335,6 @@ impl VirtualCameraSink for WindowsMfVirtualCameraSink {
     }
 
     fn device_path(&self) -> &str {
-        FILTER_FRIENDLY_NAME
+        DEFAULT_VCAM_NAME
     }
 }

@@ -14,6 +14,28 @@ pub mod windows;
 use core_protocol::PixelFormat;
 use serde::{Deserialize, Serialize};
 
+pub const DEFAULT_VCAM_NAME: &str = "OpenCam Virtual Camera";
+
+/// Longueur maximale du nom, en octets : le pilote Linux n'en garde pas plus.
+const MAX_NAME_BYTES: usize = 31;
+
+/// Rend un nom utilisable partout : lettres, chiffres, espaces et `- _ . ( )`.
+/// Ces caractères ne demandent aucun échappement dans la commande Linux.
+pub fn clean_vcam_name(name: &str) -> String {
+    let mut clean = String::new();
+    for c in name.trim().chars() {
+        let allowed = c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.' | '(' | ')');
+        if allowed {
+            if clean.len() + c.len_utf8() > MAX_NAME_BYTES {
+                break;
+            }
+            clean.push(c);
+        }
+    }
+    let clean = clean.trim();
+    if clean.is_empty() { DEFAULT_VCAM_NAME.to_string() } else { clean.to_string() }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VcamConfig {
     pub device_path: String,
@@ -130,3 +152,18 @@ pub fn create_default_sink() -> Box<dyn VirtualCameraSink> {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_kept_when_valid_and_repaired_otherwise() {
+        assert_eq!(clean_vcam_name("  Caméra de Foxy (salon) "), "Caméra de Foxy (salon)");
+        assert_eq!(clean_vcam_name("a\"; $(reboot) `x` 'b', c\n"), "a (reboot) x b c");
+        assert_eq!(clean_vcam_name(" \"\" "), DEFAULT_VCAM_NAME);
+        let long = clean_vcam_name(&"é".repeat(40));
+        assert_eq!(long, "é".repeat(15));
+        assert_eq!(clean_vcam_name(DEFAULT_VCAM_NAME), DEFAULT_VCAM_NAME);
+    }
+}

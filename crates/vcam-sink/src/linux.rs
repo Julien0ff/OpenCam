@@ -286,9 +286,33 @@ fn cstr_to_string(bytes: &[u8]) -> String {
     String::from_utf8_lossy(&bytes[..nul_pos]).trim().to_string()
 }
 
-pub fn get_setup_instructions() -> &'static str {
-    "Pour créer des caméras virtuelles sous Linux avec v4l2loopback :\n\
-    1. Installez le module : sudo apt install v4l2loopback-dkms (Debian/Ubuntu) ou sudo pacman -S v4l2loopback-dkms (Arch)\n\
-    2. Chargez les périphériques virtuels :\n   \
-       sudo modprobe v4l2loopback devices=2 video_nr=10,11 card_label=\"OpenCamLink 1\",\"OpenCamLink 2\" exclusive_caps=1"
+/// Commande qui crée la caméra virtuelle avec ce nom, y compris aux prochains démarrages.
+/// Le nom d'un périphérique v4l2loopback est fixé au chargement du module.
+pub fn setup_command(name: &str, device_path: &str) -> String {
+    let number: u32 = device_path
+        .strip_prefix("/dev/video")
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(10);
+    let name = crate::clean_vcam_name(name);
+    format!(
+        "echo 'options v4l2loopback video_nr={number} card_label=\"{name}\" exclusive_caps=1' \
+         | sudo tee /etc/modprobe.d/opencam.conf \
+         && echo v4l2loopback | sudo tee /etc/modules-load.d/opencam.conf \
+         && (sudo modprobe -r v4l2loopback; sudo modprobe v4l2loopback)"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::setup_command;
+
+    #[test]
+    fn the_command_uses_the_name_and_cannot_be_hijacked() {
+        let command = setup_command("Salon", "/dev/video11");
+        assert!(command.contains("video_nr=11 card_label=\"Salon\""), "{command}");
+        assert!(!command.contains("\n"));
+
+        let command = setup_command("x\"'; $(rm) `y`", "/dev/video1; reboot");
+        assert!(command.contains("video_nr=10 card_label=\"x (rm) y\""), "{command}");
+    }
 }

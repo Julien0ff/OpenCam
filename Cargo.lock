@@ -218,6 +218,7 @@ dependencies = [
  "qrcode",
  "rcgen",
  "rustls",
+ "serde",
  "serde_json",
  "tokio",
  "tracing",

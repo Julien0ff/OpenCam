@@ -1,4 +1,5 @@
-use crate::state::AppState;
+use crate::settings::clean_vcam_name;
+use crate::state::{AppState, ConnectedCamera};
 use core_protocol::commands::ControlCommand;
 use core_protocol::{FramingMode, Orientation};
 use egui::{
@@ -120,7 +121,8 @@ pub struct DesktopStudioApp {
     start_time: Instant,
     #[allow(dead_code)]
     show_safe_zones: bool,
-    show_tracking_hud: bool,
+    /// Nom de caméra en cours de saisie.
+    vcam_name_draft: String,
     #[allow(dead_code)]
     dual_view: bool,
     #[allow(dead_code)]
@@ -129,20 +131,138 @@ pub struct DesktopStudioApp {
 
 impl DesktopStudioApp {
     pub fn new(state: AppState) -> Self {
+        let vcam_name_draft = state.settings.lock().unwrap().vcam_name.clone();
         Self {
             state,
             textures: HashMap::new(),
             start_time: Instant::now(),
             show_safe_zones: false,
-            show_tracking_hud: true,
+            vcam_name_draft,
             dual_view: false,
             pvw_device_id: None,
         }
     }
 }
 
+impl DesktopStudioApp {
+    /// Réglages « Nom de la caméra » et « Sortie ».
+    fn vcam_controls(&mut self, ui: &mut egui::Ui, cam_id: &str) {
+        ui.label(egui::RichText::new("Nom de la caméra").font(FontId::proportional(12.0)).color(INK_2));
+        let edit = ui.add(egui::TextEdit::singleline(&mut self.vcam_name_draft).desired_width(f32::INFINITY));
+        if edit.lost_focus() {
+            self.vcam_name_draft = clean_vcam_name(&self.vcam_name_draft);
+            let changed = {
+                let mut settings = self.state.settings.lock().unwrap();
+                let changed = settings.vcam_name != self.vcam_name_draft;
+                settings.vcam_name = self.vcam_name_draft.clone();
+                changed
+            };
+            if changed {
+                #[cfg(target_os = "windows")]
+                if let Err(e) = vcam_sink::windows::set_camera_name(&self.vcam_name_draft) {
+                    tracing::error!("Nom de la caméra non appliqué : {e}");
+                }
+            }
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            let _ = cam_id;
+            hint(ui, "Relancez Discord, OBS ou Zoom pour voir un nouveau nom.");
+        }
+
+        #[cfg(target_os = "linux")]
+        self.linux_output(ui, cam_id);
+
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        let _ = cam_id;
+    }
+
+    #[cfg(target_os = "linux")]
+    fn linux_output(&mut self, ui: &mut egui::Ui, cam_id: &str) {
+        let outputs: Vec<_> = self
+            .state
+            .available_vcam_devices
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|d| d.is_loopback)
+            .cloned()
+            .collect();
+
+        let (mut selected, on_air) = match self.state.cameras.lock().unwrap().get(cam_id) {
+            Some(cam) => (cam.selected_vcam_device.clone(), cam.vcam_enabled),
+            None => return,
+        };
+        let name_of = |path: &str| outputs.iter().find(|d| d.path == path).map(|d| d.card_label.clone());
+
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new("Sortie").font(FontId::proportional(12.0)).color(INK_2));
+        let before = selected.clone();
+        ui.horizontal(|ui| {
+            // Changer de sortie en pleine diffusion couperait l'image
+            ui.add_enabled_ui(!on_air, |ui| {
+                let label = match name_of(&selected) {
+                    Some(name) => format!("{name} ({selected})"),
+                    None => format!("{selected} (absente)"),
+                };
+                egui::ComboBox::from_id_salt("vcam_output").selected_text(label).show_ui(ui, |ui| {
+                    for d in &outputs {
+                        ui.selectable_value(&mut selected, d.path.clone(), format!("{} ({})", d.card_label, d.path));
+                    }
+                });
+            });
+            if ui.button("Actualiser").clicked() {
+                *self.state.available_vcam_devices.lock().unwrap() = vcam_sink::linux::scan_loopback_devices();
+            }
+        });
+        if selected != before {
+            self.state.settings.lock().unwrap().vcam_output = Some(selected.clone());
+            for cam in self.state.cameras.lock().unwrap().values_mut().filter(|c| !c.vcam_enabled) {
+                cam.selected_vcam_device = selected.clone();
+            }
+        }
+
+        let wanted = self.state.settings.lock().unwrap().vcam_name.clone();
+        let actual = name_of(&selected);
+        if actual.as_deref() != Some(wanted.as_str()) {
+            ui.add_space(6.0);
+            hint(
+                ui,
+                match actual {
+                    Some(_) => "Linux garde l'ancien nom. Fermez les logiciels qui utilisent la caméra, puis lancez cette commande dans un terminal.",
+                    None => "Aucune caméra virtuelle ici. Installez v4l2loopback, puis lancez cette commande dans un terminal.",
+                },
+            );
+            if ui.button("Copier la commande").clicked() {
+                ui.ctx().copy_text(vcam_sink::linux::setup_command(&wanted, &selected));
+            }
+        }
+    }
+}
+
+/// Visage suivi dans l'image affichée : centre et taille, entre 0 et 1.
+fn face_on_screen(cam: &ConnectedCamera) -> Option<(f32, f32, f32, f32)> {
+    let face = cam.head_tracker.latest_metrics;
+    if !cam.face_tracking.enabled || !face.detected {
+        return None;
+    }
+    let (x, y) = cam.last_view.to_output(face.center_x, face.center_y, cam.mirror_h, cam.mirror_v);
+    Some((x, y, face.width * cam.last_view.zoom, face.height * cam.last_view.zoom))
+}
+
+fn hint(ui: &mut egui::Ui, text: &str) {
+    ui.label(egui::RichText::new(text).font(FontId::proportional(11.5)).color(INK_3));
+}
+
 impl eframe::App for DesktopStudioApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+}
+
+impl DesktopStudioApp {
+    fn draw(&mut self, ui: &mut egui::Ui) {
         ui.ctx().request_repaint();
         apply_editorial_theme(ui.ctx());
 
@@ -352,7 +472,8 @@ impl eframe::App for DesktopStudioApp {
                     }
 
                     // Toggles discrets
-                    ui.toggle_value(&mut self.show_tracking_hud, "Viseur IA");
+                    let mut settings = self.state.settings.lock().unwrap();
+                    ui.toggle_value(&mut settings.show_face_frame, "Cadre du visage");
                 });
             });
             ui.add_space(8.0);
@@ -686,6 +807,7 @@ impl eframe::App for DesktopStudioApp {
                         // ----------------------------------------------------
                         // CARTE 3 : SORTIE WEBCAM VIRTUELLE
                         // ----------------------------------------------------
+                        drop(cams);
                         egui::Frame::new()
                             .fill(CARD)
                             .stroke(Stroke::new(1.0, LINE))
@@ -693,30 +815,13 @@ impl eframe::App for DesktopStudioApp {
                             .inner_margin(Margin::same(16))
                             .show(ui, |ui| {
                                 ui.label(
-                                    egui::RichText::new("Périphérique virtuel")
+                                    egui::RichText::new("Caméra virtuelle")
                                         .font(FontId::proportional(13.5))
                                         .strong()
                                         .color(INK),
                                 );
                                 ui.add_space(8.0);
-
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        egui::RichText::new("Cible :")
-                                            .font(FontId::proportional(12.0))
-                                            .color(INK_2),
-                                    );
-                                    ui.text_edit_singleline(&mut cam.selected_vcam_device);
-                                });
-
-                                ui.add_space(6.0);
-                                ui.label(
-                                    egui::RichText::new(
-                                        "Accessible immédiatement dans Zoom, OBS, Discord et Teams.",
-                                    )
-                                    .font(FontId::proportional(11.0))
-                                    .color(INK_3),
-                                );
+                                self.vcam_controls(ui, dev_id);
                             });
                     }
                 } else {
@@ -754,8 +859,7 @@ impl eframe::App for DesktopStudioApp {
                             c.frame_width,
                             c.frame_height,
                             c.latest_rgba_frame.clone(),
-                            c.face_tracking.enabled,
-                            c.head_tracker.latest_metrics.clone(),
+                            face_on_screen(c),
                             c.latest_stats.as_ref().map(|s| s.fps).unwrap_or(0.0),
                             c.vcam_enabled,
                             c.selected_vcam_device.clone(),
@@ -837,8 +941,7 @@ impl eframe::App for DesktopStudioApp {
                     width,
                     height,
                     maybe_frame,
-                    tracking_enabled,
-                    face_metrics,
+                    face_rect,
                     fps,
                     vcam_on,
                     vcam_device,
@@ -948,12 +1051,8 @@ impl eframe::App for DesktopStudioApp {
                                 );
 
                                 // Viseur photographique réel basé sur la détection de visage
-                                if self.show_tracking_hud && tracking_enabled && face_metrics.detected {
-                                    let track_x = face_metrics.center_x.clamp(0.08, 0.92);
-                                    let track_y = face_metrics.center_y.clamp(0.08, 0.92);
-                                    let track_w = face_metrics.width.clamp(0.10, 0.75);
-                                    let track_h = face_metrics.height.clamp(0.12, 0.85);
-
+                                let show_frame = self.state.settings.lock().unwrap().show_face_frame;
+                                if let (true, Some((track_x, track_y, track_w, track_h))) = (show_frame, face_rect) {
                                     let box_min_x = screen_rect.min.x
                                         + (track_x - track_w / 2.0) * screen_rect.width();
                                     let box_max_x = screen_rect.min.x
@@ -1095,5 +1194,56 @@ impl eframe::App for DesktopStudioApp {
                 });
             *self.state.show_qr_modal.lock().unwrap() = show_qr;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pipeline::{ingest_frame, tests::state_with_camera};
+
+    /// Dessine quelques images sans écran. Un verrou pris deux fois bloquerait ici.
+    fn draw(state: &AppState) -> String {
+        let mut app = DesktopStudioApp::new(state.clone());
+        let ctx = egui::Context::default();
+        let mut texts = String::new();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 1400.0))),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+            output.textures_delta.clear();
+            texts.clear();
+            for shape in &output.shapes {
+                collect_text(&shape.shape, &mut texts);
+            }
+        }
+        texts
+    }
+
+    fn collect_text(shape: &egui::Shape, out: &mut String) {
+        match shape {
+            egui::Shape::Text(t) => {
+                out.push_str(t.galley.text());
+                out.push('\n');
+            }
+            egui::Shape::Vec(list) => list.iter().for_each(|s| collect_text(s, out)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn the_interface_draws_with_and_without_a_phone() {
+        assert!(draw(&AppState::default()).contains("Aucun smartphone"));
+
+        let state = state_with_camera();
+        state.settings.lock().unwrap().vcam_name = "Salon".into();
+        state.cameras.lock().unwrap().get_mut("a").unwrap().face_tracking.enabled = true;
+        ingest_frame(&state, "a", vec![90; 64 * 36 * 4], 64, 36);
+        let texts = draw(&state);
+        assert!(texts.contains("Nom de la caméra") && texts.contains("Salon"), "{texts}");
+        #[cfg(target_os = "linux")]
+        assert!(texts.contains("Sortie") && texts.contains("Copier la commande"), "{texts}");
     }
 }

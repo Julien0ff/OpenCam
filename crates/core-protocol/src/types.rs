@@ -203,6 +203,7 @@ impl std::fmt::Display for FramingMode {
 
 /// Head tracking and distance-based auto-zoom configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FaceTrackingConfig {
     pub enabled: bool,
     pub auto_zoom: bool,

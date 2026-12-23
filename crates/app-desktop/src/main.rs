@@ -1,7 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod face_detect;
 mod frame_proc;
 mod network;
+mod pipeline;
+mod settings;
 mod state;
 mod ui;
 mod web_server;
@@ -54,6 +57,12 @@ fn main() -> Result<(), anyhow::Error> {
     info!("Starting OpenCam Studio...");
 
     let state = AppState::default();
+    let settings_path = settings::Settings::default_path();
+    if let Some(path) = &settings_path {
+        *state.settings.lock().unwrap() = settings::Settings::load(path);
+    }
+
+    let _settings_keeper = settings::SettingsKeeper::start(state.clone(), settings_path);
 
     // 2. Discover available loopback devices
     #[cfg(target_os = "linux")]
@@ -71,7 +80,8 @@ fn main() -> Result<(), anyhow::Error> {
 
     #[cfg(target_os = "windows")]
     {
-        if let Err(e) = vcam_sink::windows::ensure_virtual_camera_registered() {
+        let vcam_name = state.settings.lock().unwrap().vcam_name.clone();
+        if let Err(e) = vcam_sink::windows::set_camera_name(&vcam_name) {
             tracing::warn!("Impossible d'enregistrer la caméra virtuelle Windows : {}", e);
         }
         *state.available_vcam_devices.lock().unwrap() = vec![vcam_sink::LoopbackDeviceInfo {

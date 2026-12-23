@@ -77,7 +77,9 @@ pub async fn run_control_server(state: AppState, addr: SocketAddr) -> Result<(),
             );
 
             let (cmd_tx, mut cmd_rx) = mpsc::channel::<ControlCommand>(32);
-            let connected_cam = ConnectedCamera::new(handshake.0, handshake.1, cmd_tx);
+            let mut connected_cam = ConnectedCamera::new(handshake.0, handshake.1, cmd_tx);
+            let settings = state_clone.settings.lock().unwrap().clone();
+            connected_cam.restore_settings(format!("app:{device_id}"), &settings);
 
             // Register in global state
             {
@@ -169,7 +171,6 @@ pub async fn run_video_receiver(state: AppState, port: u16) -> Result<(), anyhow
 
     let mut buf = vec![0u8; 65536];
     let mut reassembler = FrameReassembler::default();
-    let mut yuyv_scratch = Vec::new();
 
     let mut total_bytes_window = 0usize;
     let mut last_bandwidth_calc = std::time::Instant::now();
@@ -209,48 +210,10 @@ pub async fn run_video_receiver(state: AppState, port: u16) -> Result<(), anyhow
                     }
                 };
 
-                // Dispatch to active connected camera in state
-                let mut cams = state.cameras.lock().unwrap();
-                // If stream_id is mapped or we use the selected device
+                // L'app mobile applique elle-même zoom, miroir et rotation avant l'envoi
                 let selected_id = state.selected_device_id.lock().unwrap().clone();
-                if let Some(dev_id) = selected_id {
-                    if let Some(cam) = cams.get_mut(&dev_id) {
-                        cam.frame_width = frame.width as u32;
-                        cam.frame_height = frame.height as u32;
-                        cam.frame_count += 1;
-                        cam.last_frame_time = std::time::Instant::now();
-                        cam.latest_rgba_frame = Some(rgba_bytes.clone());
-
-                        // If Virtual Camera Sink is open and active, write frame!
-                        if cam.vcam_enabled {
-                            let dev_path = cam.selected_vcam_device.clone();
-                            if let Some(ref mut sink) = cam.vcam_sink {
-                                if sink.config().map(|c| (c.width, c.height)) != Some((w as u32, h as u32)) {
-                                    let _ = sink.open(vcam_sink::VcamConfig {
-                                        device_path: dev_path,
-                                        width: w as u32,
-                                        height: h as u32,
-                                        fps: 30,
-                                        format: core_protocol::PixelFormat::YUYV,
-                                    });
-                                }
-                                if sink.is_open() {
-                                    // Convert to YUYV if needed
-                                    let needed_yuyv_size = w * h * 2;
-                                    if yuyv_scratch.len() != needed_yuyv_size {
-                                        yuyv_scratch.resize(needed_yuyv_size, 0);
-                                    }
-                                    vcam_sink::converter::rgba_to_yuyv(
-                                        &rgba_bytes,
-                                        w,
-                                        h,
-                                        &mut yuyv_scratch,
-                                    );
-                                    let _ = sink.write_frame(&yuyv_scratch);
-                                }
-                            }
-                        }
-                    }
+                if let Some(id) = selected_id {
+                    crate::pipeline::publish_frame(&state, &id, rgba_bytes, w as u32, h as u32);
                 }
             }
             Ok(None) => {
