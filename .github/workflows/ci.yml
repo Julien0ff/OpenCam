@@ -88,8 +88,9 @@ jobs:
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force target/debug/deps | Out-Null
-          Copy-Item decoder/opencam-ffmpeg.exe target/debug/deps/
+          New-Item -ItemType Directory decoder-path | Out-Null
+          Copy-Item decoder/opencam-ffmpeg.exe decoder-path/ffmpeg.exe
+          "$PWD/decoder-path" | Out-File -Append $env:GITHUB_PATH
 
       - name: Run Cargo Test
         run: cargo test --all --verbose
