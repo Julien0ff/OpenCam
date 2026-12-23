@@ -8,3 +8,12 @@ sans les têtes `kps` (points du visage), inutiles ici. Le réseau est décrit d
 
 SHA-256 du fichier ONNX d'origine :
 `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4`
+
+## Icône
+
+`icon.ico` (exécutable et installateur Windows) et `icon.png` (fenêtre) sont tirés de `icon.svg` :
+
+```sh
+for n in 16 24 32 48 64 256; do rsvg-convert -w $n -h $n icon.svg -o /tmp/opencam-$n.png; done
+magick /tmp/opencam-{16,24,32,48,64,256}.png icon.ico && cp /tmp/opencam-256.png icon.png
+```

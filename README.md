@@ -74,6 +74,16 @@ cargo test --all
 
 ---
 
+## 🪟 Installer sous Windows
+Téléchargez `OpenCam-Setup.exe` depuis la [dernière version](https://github.com/Julien0ff/OpenCam/releases/latest) et ouvrez-le. Les droits administrateur ne sont pas nécessaires, et la caméra virtuelle est ajoutée automatiquement.
+
+- **« Windows a protégé votre ordinateur »** : l'installateur n'est pas signé. Cliquez sur *Informations complémentaires*, puis *Exécuter quand même*.
+- **Pare-feu** : au premier lancement, autorisez les réseaux privés, sinon le téléphone ne pourra pas joindre le PC.
+- **Mise à jour** : fermez OpenCam et ouvrez le nouvel installateur. Vos réglages sont conservés.
+- **Problème** : le journal et le rapport de plantage sont dans `%APPDATA%\OpenCam`.
+
+---
+
 ## 📱 Connexion Sans Application (QR Code)
 Plus besoin d'installer quoi que ce soit sur votre smartphone :
 1. Lancez **OpenCam Studio** sur votre PC (Windows ou Linux).

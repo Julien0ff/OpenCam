@@ -5,10 +5,10 @@
 //! and streams YUY2 frames via Windows Shared Memory (`Local\OpenCamVirtualCameraFrame`)
 //! so apps like Discord, Chrome, OBS, and Zoom can select "OpenCam Virtual Camera".
 
-use crate::{clean_vcam_name, VcamConfig, VcamError, VirtualCameraSink, DEFAULT_VCAM_NAME};
+use crate::{clean_vcam_name, dll_file_name, is_our_dll, VcamConfig, VcamError, VirtualCameraSink, DEFAULT_VCAM_NAME};
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -19,7 +19,7 @@ use windows_sys::Win32::System::Memory::{
     MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READWRITE,
 };
 use windows_sys::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE,
+    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE,
     REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 
@@ -96,11 +96,58 @@ fn set_hkcu_reg_sz(subkey: &str, value_name: Option<&str>, data: &str) -> Result
     Ok(())
 }
 
-fn vcam_dll_install_path() -> PathBuf {
+fn vcam_dll_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    base.join("OpenCam").join("opencam_vcam.dll")
+    base.join("OpenCam")
+}
+
+/// The DLL is named after its content: Windows refuses to overwrite a DLL that Discord
+/// or OBS has loaded, so an update goes next to the old one instead.
+fn vcam_dll_install_path() -> PathBuf {
+    vcam_dll_dir().join(dll_file_name(VCAM_DLL_BYTES))
+}
+
+/// Deletes our DLLs except `keep`. Those still loaded by another app stay until next time.
+fn remove_dlls(keep: Option<&Path>) {
+    let Ok(entries) = std::fs::read_dir(vcam_dll_dir()) else { return };
+    for path in entries.flatten().map(|e| e.path()) {
+        let ours = path.file_name().and_then(OsStr::to_str).is_some_and(is_our_dll);
+        if ours && Some(path.as_path()) != keep {
+            if let Err(e) = std::fs::remove_file(&path) {
+                warn!("Could not remove {}: {}", path.display(), e);
+            }
+        }
+    }
+}
+
+fn delete_hkcu_tree(subkey: &str) -> Result<(), std::io::Error> {
+    const ERROR_FILE_NOT_FOUND: u32 = 2;
+    let subkey_w = to_wide_null(subkey);
+    match unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, subkey_w.as_ptr()) } {
+        0 | ERROR_FILE_NOT_FOUND => Ok(()),
+        code => Err(std::io::Error::from_raw_os_error(code as i32)),
+    }
+}
+
+/// Removes the camera from Windows. Used by the uninstaller.
+pub fn unregister_virtual_camera() -> Result<(), VcamError> {
+    for key in [
+        format!(
+            "Software\\Classes\\CLSID\\{}\\Instance\\{}",
+            CLSID_VIDEO_INPUT_DEVICE_CATEGORY, CLSID_OPENCAM_VCAM
+        ),
+        format!("Software\\Classes\\CLSID\\{}", CLSID_OPENCAM_VCAM),
+    ] {
+        delete_hkcu_tree(&key)
+            .map_err(|source| VcamError::DeviceOpenFailed { device: key.clone(), source })?;
+    }
+    remove_dlls(None);
+    // Only succeeds when the folder is empty.
+    let _ = std::fs::remove_dir(vcam_dll_dir());
+    info!("Virtual camera removed");
+    Ok(())
 }
 
 /// Renames the camera and registers it under its new name.
@@ -125,16 +172,10 @@ pub fn ensure_virtual_camera_registered() -> Result<(), VcamError> {
     };
 
     if needs_write {
-        if let Err(e) = std::fs::write(&dll_path, VCAM_DLL_BYTES) {
-            // If another app (e.g. Discord) already loaded the DLL, keep the existing file.
-            if !dll_path.exists() {
-                return Err(VcamError::DeviceOpenFailed {
-                    device: dll_path.display().to_string(),
-                    source: e,
-                });
-            }
-            warn!("Could not overwrite loaded {}: {}", dll_path.display(), e);
-        }
+        std::fs::write(&dll_path, VCAM_DLL_BYTES).map_err(|e| VcamError::DeviceOpenFailed {
+            device: dll_path.display().to_string(),
+            source: e,
+        })?;
     }
 
     let dll_str = dll_path.to_string_lossy().to_string();
@@ -176,6 +217,7 @@ pub fn ensure_virtual_camera_registered() -> Result<(), VcamError> {
         }
     })?;
 
+    remove_dlls(Some(&dll_path));
     info!("Registered '{}' at {}", name, dll_str);
     Ok(())
 }

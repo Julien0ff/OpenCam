@@ -75,16 +75,20 @@ impl DeviceSettings {
     }
 }
 
+/// Dossier des réglages, du journal et du rapport de plantage.
+pub fn data_dir() -> Option<PathBuf> {
+    let dir = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    Some(if cfg!(target_os = "windows") {
+        dir("APPDATA")?.join("OpenCam")
+    } else {
+        dir("XDG_CONFIG_HOME").or_else(|| Some(dir("HOME")?.join(".config")))?.join("opencam")
+    })
+}
+
 impl Settings {
     /// `%APPDATA%\OpenCam` sous Windows, `~/.config/opencam` ailleurs.
     pub fn default_path() -> Option<PathBuf> {
-        let dir = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
-        let folder = if cfg!(target_os = "windows") {
-            dir("APPDATA")?.join("OpenCam")
-        } else {
-            dir("XDG_CONFIG_HOME").or_else(|| Some(dir("HOME")?.join(".config")))?.join("opencam")
-        };
-        Some(folder.join("settings.json"))
+        Some(data_dir()?.join("settings.json"))
     }
 
     /// Un fichier absent ou illisible donne les réglages par défaut. Un fichier illisible

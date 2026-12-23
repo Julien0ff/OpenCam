@@ -2,6 +2,7 @@
 
 mod face_detect;
 mod frame_proc;
+mod logs;
 mod network;
 mod pipeline;
 mod settings;
@@ -35,24 +36,73 @@ fn show_native_error(_title: &str, message: &str) {
     eprintln!("{}", message);
 }
 
+/// Options utilisées par l'installateur Windows. `None` : lancement normal.
+#[cfg(target_os = "windows")]
+fn run_installer_command() -> Option<Result<(), anyhow::Error>> {
+    let result = match std::env::args().nth(1)?.as_str() {
+        "--register-camera" => {
+            let name = settings::Settings::default_path()
+                .map(|path| settings::Settings::load(&path))
+                .unwrap_or_default()
+                .vcam_name;
+            vcam_sink::windows::set_camera_name(&name)
+        }
+        "--unregister-camera" => vcam_sink::windows::unregister_virtual_camera(),
+        _ => return None,
+    };
+    if let Err(e) = &result {
+        tracing::error!("Caméra virtuelle : {}", e);
+    }
+    Some(result.map_err(Into::into))
+}
+
+/// Signale à l'installateur que l'app est ouverte, et évite deux instances sur les mêmes
+/// ports. Windows libère ce verrou à la fin du processus. Même nom dans `opencam.iss`.
+#[cfg(target_os = "windows")]
+fn is_already_running() -> bool {
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    let name: Vec<u16> = "OpenCamStudio\0".encode_utf16().collect();
+    unsafe {
+        let handle =
+            windows_sys::Win32::System::Threading::CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        !handle.is_null() && GetLastError() == ERROR_ALREADY_EXISTS
+    }
+}
+
+fn report_crash(title: &str, message: &str) {
+    let mut text = message.to_string();
+    if let Some(path) = logs::write_crash_report(settings::data_dir().as_deref(), message) {
+        text += &format!("\n\nRapport enregistré ici :\n{}", path.display());
+    }
+    show_native_error(title, &text);
+}
+
 fn main() -> Result<(), anyhow::Error> {
+    #[cfg(target_os = "windows")]
+    {
+        let installer_command = std::env::args().nth(1).is_some_and(|a| a.ends_with("register-camera"));
+        // Before the log is opened: a second instance must not rotate the first one's.
+        if !installer_command && is_already_running() {
+            show_native_error("OpenCam Studio", "OpenCam est déjà ouvert.");
+            return Ok(());
+        }
+    }
+
     // 0. Install crash hook so errors are never silently swallowed on Windows
     std::panic::set_hook(Box::new(|info| {
-        let msg = format!(
-            "OpenCam Studio a rencontré une erreur inattendue :\n\n{}\n\nUn rapport d'erreur a été sauvegardé dans opencam-crash.log",
-            info
+        report_crash(
+            "OpenCam Studio - Erreur fatale",
+            &format!("OpenCam Studio a rencontré une erreur inattendue :\n\n{}", info),
         );
-        let _ = std::fs::write("opencam-crash.log", &msg);
-        show_native_error("OpenCam Studio - Erreur fatale", &msg);
     }));
 
     // 1. Initialize logging
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,app_desktop=debug".into()),
-        )
-        .init();
+    logs::init(settings::data_dir().as_deref());
+
+    #[cfg(target_os = "windows")]
+    if let Some(result) = run_installer_command() {
+        return result;
+    }
 
     info!("Starting OpenCam Studio...");
 
@@ -135,7 +185,11 @@ fn main() -> Result<(), anyhow::Error> {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([960.0, 600.0])
-            .with_title("OpenCam Studio"),
+            .with_title("OpenCam Studio")
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
+                    .expect("icône intégrée valide"),
+            ),
         ..Default::default()
     };
 
@@ -145,8 +199,7 @@ fn main() -> Result<(), anyhow::Error> {
         Box::new(|_cc| Ok(Box::new(DesktopStudioApp::new(state)))),
     ) {
         let msg = format!("Erreur lors du lancement de l'interface graphique :\n\n{:?}", e);
-        let _ = std::fs::write("opencam-crash.log", &msg);
-        show_native_error("OpenCam Studio - Erreur d'affichage", &msg);
+        report_crash("OpenCam Studio - Erreur d'affichage", &msg);
         return Err(anyhow::anyhow!("Eframe GUI error: {:?}", e));
     }
 

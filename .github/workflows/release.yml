@@ -55,6 +55,8 @@ jobs:
   build-desktop-windows:
     name: Build Desktop (Windows x86_64)
     runs-on: windows-latest
+    env:
+      OPENCAM_VERSION: ${{ github.event.inputs.tag_name || github.ref_name }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -74,13 +76,16 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist
-          Copy-Item target/x86_64-pc-windows-msvc/release/app-desktop.exe dist/opencam-studio-windows-x86_64.exe
+          $exe = "$PWD/target/x86_64-pc-windows-msvc/release/app-desktop.exe"
+          Copy-Item $exe dist/opencam-studio-windows-x86_64.exe
+          & "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe" /Q "/DAppVersion=$env:OPENCAM_VERSION" "/DSourceExe=$exe" "/O$PWD/dist" installer/windows/opencam.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup a échoué" }
 
       - name: Upload Windows Artifact
         uses: actions/upload-artifact@v4
         with:
           name: opencam-studio-windows-x86_64
-          path: dist/opencam-studio-windows-x86_64.exe
+          path: dist/*.exe
 
   build-mobile-android:
     name: Build Mobile (Android ARM64)
@@ -210,7 +215,8 @@ jobs:
 
           ### Fichiers de Release
           - Linux x86_64 : `opencam-desktop-linux-x86_64.tar.gz`
-          - Windows x86_64 : `opencam-studio-windows-x86_64.exe` (Exécutable direct, sans fenêtre console)
+          - Windows x86_64 : `OpenCam-Setup.exe` (Installateur, conseillé)
+          - Windows x86_64 : `opencam-studio-windows-x86_64.exe` (Version sans installation)
           - Android ARM64 : `opencam-mobile-android-arm64.apk` (APK installable directement, SDK 34)
           - Empreintes cryptographiques : `SHA256SUMS.txt`
           EOF

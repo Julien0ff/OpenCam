@@ -1783,10 +1783,10 @@
                             <div class="dl-top">
                                 <h3>Windows</h3><span class="dl-tag">Régie · x86_64</span>
                             </div>
-                            <p>Exécutable autonome, rien à installer.</p>
-                            <code class="file">opencam-studio-windows-x86_64.exe</code>
+                            <p>Installation en quelques clics, sans droits administrateur.</p>
+                            <code class="file">OpenCam-Setup.exe</code>
                             <a class="btn btn-ink btn-sm"
-                                href="https://github.com/Julien0ff/OpenCam/releases/latest/download/opencam-studio-windows-x86_64.exe">Télécharger
+                                href="https://github.com/Julien0ff/OpenCam/releases/latest/download/OpenCam-Setup.exe">Télécharger
                                 pour Windows</a>
                         </article>
                         <article class="dl" data-os="linux" data-reveal style="--d:1">
@@ -1914,7 +1914,7 @@
             const ua = navigator.userAgent;
             const os = /Windows/i.test(ua) ? "windows" : /Android|iPhone|iPad/i.test(ua) ? "mobile" : /Linux/i.test(ua) ? "linux" : null;
             const files = {
-                windows: "opencam-studio-windows-x86_64.exe",
+                windows: "OpenCam-Setup.exe",
                 linux: "opencam-desktop-linux-x86_64.tar.gz"
             };
             if (files[os]) {

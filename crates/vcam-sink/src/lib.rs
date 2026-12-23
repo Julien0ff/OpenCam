@@ -36,6 +36,21 @@ pub fn clean_vcam_name(name: &str) -> String {
     if clean.is_empty() { DEFAULT_VCAM_NAME.to_string() } else { clean.to_string() }
 }
 
+/// Nom de fichier de la DLL Windows, tiré de son contenu (FNV-1a 64 bits).
+#[cfg(any(target_os = "windows", test))]
+fn dll_file_name(content: &[u8]) -> String {
+    let hash = content.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("opencam_vcam-{hash:016x}.dll")
+}
+
+/// Reconnaît nos DLL, y compris `opencam_vcam.dll` des versions 26.12 et antérieures.
+#[cfg(any(target_os = "windows", test))]
+fn is_our_dll(file_name: &str) -> bool {
+    file_name.starts_with("opencam_vcam") && file_name.ends_with(".dll")
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VcamConfig {
     pub device_path: String,
@@ -165,5 +180,14 @@ mod tests {
         let long = clean_vcam_name(&"é".repeat(40));
         assert_eq!(long, "é".repeat(15));
         assert_eq!(clean_vcam_name(DEFAULT_VCAM_NAME), DEFAULT_VCAM_NAME);
+    }
+
+    #[test]
+    fn dll_name_follows_content_and_is_recognised() {
+        assert_eq!(dll_file_name(b"a"), "opencam_vcam-af63dc4c8601ec8c.dll");
+        assert_ne!(dll_file_name(b"a"), dll_file_name(b"b"));
+        assert!(is_our_dll(&dll_file_name(b"a")));
+        assert!(is_our_dll("opencam_vcam.dll"));
+        assert!(!is_our_dll("settings.json"));
     }
 }

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [ master, main ]
+    branches: [ master, main, refonte-opencam ]
   pull_request:
     branches: [ master, main ]
 
@@ -41,3 +41,9 @@ jobs:
       - name: Run Cargo Test
         run: cargo test --all --verbose
 
+      - name: Test Windows installer
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          cargo build --package app-desktop
+          ./installer/windows/test-installer.ps1 -SourceExe "$PWD/target/debug/app-desktop.exe"
