@@ -1635,8 +1635,8 @@
                         <li class="step" data-reveal style="--d:1">
                             <span class="step-n" aria-hidden="true">2</span>
                             <h3>Scannez le QR code avec vos téléphones</h3>
-                            <p>Aucune application mobile à installer : pointez simplement l’appareil photo de votre
-                                iPhone ou Android vers le QR code. Votre caméra démarre aussitôt dans le navigateur.</p>
+                            <p>Sur Android, visez-le depuis l’app OpenCam. Sur iPhone, visez-le avec l’appareil photo :
+                                la caméra s’ouvre dans le navigateur.</p>
                         </li>
                         <li class="step" data-reveal style="--d:2">
                             <span class="step-n" aria-hidden="true">3</span>
@@ -1793,7 +1793,7 @@
                             <div class="dl-top">
                                 <h3>Linux</h3><span class="dl-tag">Régie · x86_64</span>
                             </div>
-                            <p>Nécessite le module noyau <code>v4l2loopback</code>.</p>
+                            <p>Nécessite le module noyau <code>v4l2loopback</code>, et <code>ffmpeg</code> pour l’app Android.</p>
                             <code class="file">opencam-desktop-linux-x86_64.tar.gz</code>
                             <a class="btn btn-ink btn-sm"
                                 href="https://github.com/Julien0ff/OpenCam/releases/latest/download/opencam-desktop-linux-x86_64.tar.gz">Télécharger
@@ -1801,14 +1801,17 @@
                         </article>
                         <article class="dl dl-wide" data-os="mobile" data-reveal>
                             <div class="dl-top">
-                                <h3>Smartphones (iPhone &amp; Android)</h3><span class="dl-tag">Zéro installation · QR Code</span>
+                                <h3>Téléphone</h3><span class="dl-tag">App Android, ou navigateur</span>
                             </div>
                             <p>
-                                Aucune application mobile à télécharger sur l’App Store ou Google Play : lancez simplement
-                                <strong>OpenCam Studio</strong> sur votre ordinateur, un <strong>QR code</strong> s’affiche
-                                directement à l’écran. Scannez-le avec l’appareil photo de votre téléphone (Safari iOS ou Chrome Android)
-                                pour diffuser votre caméra instantanément en Wi-Fi local.
+                                Sur Android 8 ou plus récent, l’app retient votre PC : visez une fois le QR code affiché par OpenCam,
+                                puis un appui suffit pour vous reconnecter. Elle filme jusqu’en 4K si votre téléphone le permet.
+                                Sur iPhone, scannez le même code avec l’appareil photo : la caméra s’ouvre dans Safari.
                             </p>
+                            <code class="file">OpenCam-Android.apk</code>
+                            <a class="btn btn-ink btn-sm"
+                                href="https://github.com/Julien0ff/OpenCam/releases/latest/download/OpenCam-Android.apk">Télécharger
+                                pour Android</a>
                         </article>
                         <div class="dl-wide" data-reveal>
                             <div class="term">
@@ -1922,7 +1925,7 @@
                 $("#cta-label").textContent = `Télécharger pour ${os === "windows" ? "Windows" : "Linux"}`;
             } else if (os === "mobile") {
                 $("#cta").href = "#telecharger";
-                $("#cta-label").textContent = "Connexion par QR Code (sur PC)";
+                $("#cta-label").textContent = "Utiliser mon téléphone";
             }
             if (os) $(`.dl[data-os="${os}"]`)?.classList.add("is-mine");
 

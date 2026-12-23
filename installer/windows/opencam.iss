@@ -1,11 +1,15 @@
 ﻿; Installateur Windows d'OpenCam (Inno Setup 6.7).
-;   iscc /DAppVersion=26.13 /DSourceExe=C:\chemin\app-desktop.exe opencam.iss
+;   iscc /DAppVersion=26.13 /DSourceExe=C:\chemin\app-desktop.exe /DDecoderDir=C:\chemin\decodeur opencam.iss
+; DecoderDir : dossier rempli par installer/ffmpeg/build.sh
 
 #ifndef AppVersion
   #error AppVersion manquant
 #endif
 #ifndef SourceExe
   #error SourceExe manquant
+#endif
+#ifndef DecoderDir
+  #error DecoderDir manquant
 #endif
 
 [Setup]
@@ -51,6 +55,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "OpenCam.exe"; Flags: ignoreversion
+Source: "{#DecoderDir}\opencam-ffmpeg.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#DecoderDir}\LICENSE-FFmpeg.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\..\crates\app-desktop\assets\yunet_LICENSE"; DestDir: "{app}"; DestName: "LICENSE-YuNet.txt"; Flags: ignoreversion
 

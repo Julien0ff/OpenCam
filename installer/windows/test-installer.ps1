@@ -1,6 +1,6 @@
 ﻿# Installe, met à jour puis désinstalle OpenCam sur un vrai Windows.
 # Modifie la session Windows courante : prévu pour l'intégration continue.
-param([Parameter(Mandatory)] [string] $SourceExe)
+param([Parameter(Mandatory)] [string] $SourceExe, [Parameter(Mandatory)] [string] $DecoderDir)
 $ErrorActionPreference = 'Stop'
 
 $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
@@ -22,7 +22,7 @@ function Run([string] $Exe, [string[]] $Arguments) {
     (Start-Process $Exe $Arguments -Wait -PassThru).ExitCode
 }
 function Build([string] $Version) {
-    & $iscc /Q "/DAppVersion=$Version" "/DSourceExe=$SourceExe" "/O$out\$Version" "$PSScriptRoot\opencam.iss"
+    & $iscc /Q "/DAppVersion=$Version" "/DSourceExe=$SourceExe" "/DDecoderDir=$DecoderDir" "/O$out\$Version" "$PSScriptRoot\opencam.iss"
     Check "installateur $Version compilé" ($LASTEXITCODE -eq 0)
     "$out\$Version\OpenCam-Setup.exe"
 }
@@ -37,6 +37,7 @@ Set-Content "$cam\opencam_vcam.dll" 'ancienne'
 
 Check 'installation' ((Run $first ($silent + "/DIR=`"$app`"")) -eq 0)
 Check 'programme installé' (Test-Path "$app\OpenCam.exe")
+Check 'décodeur vidéo installé' ((Run "$app\opencam-ffmpeg.exe" '-version') -eq 0)
 Check 'raccourci du menu Démarrer' (Test-Path $shortcut)
 Check 'nom de caméra choisi' ((Get-ItemProperty $instance).FriendlyName -eq 'Salon été')
 $dll = (Get-ItemProperty "$classes\$clsid\InprocServer32").'(default)'

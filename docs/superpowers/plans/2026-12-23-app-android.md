@@ -35,10 +35,10 @@ QR code : `https://IP:8766/#k=<empreinte>&c=<code>&n=<nom du PC>`. Le navigateur
 
 ## Tâches
 
-- [ ] 1. PC : identité et certificat persistants, association, QR code, mDNS.
-- [ ] 2. PC : décodage et chaîne NV12.
-- [ ] 3. PC : liaison `/app`, liste des téléphones associés, test de bout en bout.
-- [ ] 4. Android : projet, association, accueil, caméra, encodage, adaptation du débit.
-- [ ] 5. Essai sur émulateur avec une vraie superposition, relié au vrai PC.
+- [x] 1. PC : identité et certificat persistants, association, QR code, mDNS.
+- [x] 2. PC : décodage et chaîne NV12.
+- [x] 3. PC : liaison `/app`, liste des téléphones associés, test de bout en bout.
+- [x] 4. Android : projet, association, accueil, caméra, encodage, adaptation du débit.
+- [x] 5. Essai sur émulateur avec une vraie superposition, relié au vrai PC.
 - [ ] 6. ffmpeg réduit pour Windows, installateur, CI.
 - [ ] 7. Version 26.13.

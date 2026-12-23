@@ -588,4 +588,36 @@ mod tests {
         latest.recycle(vec![2]);
         assert_eq!(latest.put(vec![3]), vec![2]);
     }
+
+    /// Serveur sans fenêtre, pour essayer l'app avec un émulateur :
+    /// `OPENCAM_TEST_DIR=/un/dossier cargo test --release -p app-desktop manual_server -- --ignored --nocapture`
+    /// Le dossier reçoit `url.txt`, puis chaque seconde l'aperçu `preview.png`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "outil manuel"]
+    async fn manual_server() {
+        let dir = std::path::PathBuf::from(std::env::var("OPENCAM_TEST_DIR").unwrap());
+        let _ = tracing_subscriber::fmt().try_init();
+        let state = AppState {
+            identity: Arc::new(crate::identity::Identity::load_or_create(Some(&dir)).unwrap()),
+            ..AppState::default()
+        };
+        let settings = dir.join("settings.json");
+        *state.settings.lock().unwrap() = crate::settings::Settings::load(&settings);
+        // Adresse du PC vue depuis l'émulateur Android
+        *state.server_ip.lock().unwrap() = "10.0.2.2".into();
+        tokio::spawn(crate::web_server::start_web_server(state.clone(), state.server_web_port));
+        loop {
+            std::fs::write(dir.join("url.txt"), pairing::connection_url(&state)).unwrap();
+            state.settings.lock().unwrap().save(&settings).unwrap();
+            let shown = state.cameras.lock().unwrap().values().next().map(|c| {
+                let s = c.latest_stats.as_ref().map(|s| (s.fps, s.bitrate_kbps, s.battery_pct)).unwrap_or_default();
+                println!("{} {}x{} {s:?} torche={}", c.selected_camera_id, c.frame_width, c.frame_height, c.torch_enabled);
+                (c.latest_rgba_frame.clone(), c.preview_size)
+            });
+            if let Some((Some(frame), (w, h))) = shown {
+                image::save_buffer(dir.join("preview.png"), &frame, w, h, image::ColorType::Rgba8).unwrap();
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
 }

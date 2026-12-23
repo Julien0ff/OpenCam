@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="background">#1B1C1E</color>
+    <color name="panel">#242528</color>
+    <color name="control">#323438</color>
+    <color name="text">#ECEDEE</color>
+    <color name="text_dim">#A6A9AE</color>
+    <color name="live">#E5484D</color>
+
+    <style name="OpenCam" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:colorBackground">@color/background</item>
+        <item name="android:colorBackgroundFloating">@color/panel</item>
+        <item name="android:colorPrimary">@color/panel</item>
+        <item name="android:colorAccent">@color/text</item>
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:textColorSecondary">@color/text_dim</item>
+        <item name="android:fontFamily">@font/plex_regular</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

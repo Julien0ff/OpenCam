@@ -1,39 +1,24 @@
 # 📷 OpenCam
 
-**OpenCam** est une suite de webcam virtuelle open-source et multiplateforme **100% Rust** conçue comme une alternative moderne, sobre et ultra-faible latence (< 30 ms) à iVCam et Camo Studio.
+**OpenCam** transforme un téléphone en webcam pour PC, par le Wi-Fi, sans compte ni serveur extérieur. Le PC peut être sous Windows ou Linux.
 
----
+- **App Android** : retient le PC, se reconnecte en un appui, filme jusqu'en 4K selon le téléphone.
+- **iPhone, ou sans app** : la caméra s'ouvre dans le navigateur.
+- **Webcam virtuelle** : visible dans Discord, OBS, Zoom, Teams et les navigateurs.
+- **Cadrage intelligent** : garde le visage au centre de l'image.
 
-## 🌟 Points Forts & Architecture
-
-- **Codebase 100% Rust Unifiée :**
-  - **Mobile (Transmetteur) :** Android (via `cargo-ndk` avec APIs C NDK Camera2 et encodage matériel `AMediaCodec`) et iOS (via AVFoundation `objc2`).
-  - **Desktop (Régie Multi-Caméras) :** Linux (injection native dans `/dev/videoX` via `v4l2loopback`) et Windows (Media Foundation Virtual Camera Sink).
-- **Center Stage & Auto-Framing par Distance :**
-  - **Suivi de la tête (Head Tracking) :** Recadre le sujet en continu avec un amortissement doux inspiré d'Apple Center Stage.
-  - **Zoom automatique selon la distance :** Compense le recul du sujet pour maintenir un cadrage idéal (Visage, Buste ou Plan Large).
-- **Zéro Framework Hybride Lourd :** Pas de Flutter, pas de React Native, pas de runtime Java lourd. Interface native sobre en `egui` (60 FPS, palette sombre Pro Studio).
-- **Transport Réseau Ultra-Faible Latence (< 30 ms) :**
-  - **Découverte automatique mDNS / DNS-SD :** Annonce du service `_opencam._tcp.local` avec connexion en un clic.
-  - **Canal de Contrôle RPC (TCP) :** Pilotage à distance des caméras physiques (avant/arrière/ultra-wide), zoom numérique 1.0x-10.0x, miroir H/V, rotation (0°, 90°, 180°, 270°), torche et suivi de la tête.
-  - **Canal Vidéo Paquetisé (UDP) :** Découpage MTU et réassemblage dynamique avec protection *Drop-on-Late* (aucune accumulation de buffer en cas de gigue réseau).
-
----
-
-## 📂 Structure du Workspace Cargo
+## 📂 Organisation
 
 ```text
-├── Cargo.toml                  # Workspace Cargo avec dépendances partagées
-├── website/                    # Site vitrine officiel avec simulateur Center Stage interactif
-│   └── index.html              # Landing page responsive (Apple HIG & Web Design Guidelines)
 ├── crates/
-│   ├── core-protocol/          # Enums, structs, paquets OCLV, encodage TCP/UDP & Center Stage
-│   ├── camera-capture/         # Trait VideoCapture, Android NDK Camera2, iOS, HeadTracker
-│   ├── vcam-sink/              # Trait VirtualCameraSink, ioctl Linux v4l2loopback & convertisseur YUYV
-│   ├── app-mobile/             # Application smartphone (UI egui, capture NDK, stream UDP)
-│   │   └── android/            # AndroidManifest.xml, build-android.sh, configuration NDK
-│   └── app-desktop/            # Régie Desktop multi-caméras (UI studio pro, aperçu direct, Center Stage)
-└── README_ANDROID.md           # Guide complet de cross-compilation Android avec cargo-ndk
+│   ├── app-desktop/        # Programme PC : liaison, décodage, cadrage, interface
+│   ├── camera-capture/     # Suivi du visage
+│   ├── core-protocol/      # Types partagés
+│   └── vcam-sink/          # Webcam virtuelle (v4l2loopback, DirectShow)
+├── android/                # App Android (Kotlin)
+├── installer/              # Installateur Windows et décodeur vidéo réduit
+├── docs/releases/          # Notes de version
+└── website/                # Site de présentation
 ```
 
 ---
@@ -56,18 +41,9 @@ sudo modprobe v4l2loopback devices=2 video_nr=10,11 card_label="OpenCam 1","Open
 cargo run --bin app-desktop --release
 ```
 
-### 3. Lancer le Transmetteur Mobile (Test local ou Smartphone)
-Sur votre machine locale :
-```bash
-cargo run --bin app-mobile --release
-```
-Pour compiler et déployer sur un smartphone Android :
-Consultez [README_ANDROID.md](README_ANDROID.md) ou exécutez :
-```bash
-cargo ndk -t arm64-v8a -o crates/app-mobile/android/app/src/main/jniLibs build --release -p app-mobile
-```
+L'app Android demande `ffmpeg` sur le PC pour décoder la vidéo (`sudo pacman -S ffmpeg` ou `sudo apt install ffmpeg`). La version Windows l'inclut déjà.
 
-### 4. Lancer les Tests Unitaires & d'Intégration
+### 3. Lancer les Tests Unitaires & d'Intégration
 ```bash
 cargo test --all
 ```
@@ -84,13 +60,16 @@ Téléchargez `OpenCam-Setup.exe` depuis la [dernière version](https://github.c
 
 ---
 
-## 📱 Connexion Sans Application (QR Code)
-Plus besoin d'installer quoi que ce soit sur votre smartphone :
-1. Lancez **OpenCam Studio** sur votre PC (Windows ou Linux).
-2. Un **QR Code** s'affiche à l'écran (ou via le bouton `Sans app (QR Code)`).
-3. Scannez-le avec l'appareil photo de votre iPhone (Safari) ou smartphone Android (Chrome) sur le même réseau Wi-Fi pour diffuser immédiatement.
+## 📱 Connecter un téléphone
+Le téléphone et le PC doivent être sur le même réseau.
+
+**Android** : installez `OpenCam-Android.apk` depuis la [dernière version](https://github.com/Julien0ff/OpenCam/releases/latest) (Android 8 ou plus récent). Touchez « Ajouter un PC », puis visez le QR code affiché par OpenCam. Les fois suivantes, touchez le nom du PC. Pour compiler l'app, voir [android/README.md](android/README.md).
+
+**iPhone, ou sans app** : visez le QR code avec l'appareil photo et ouvrez le lien. Le navigateur affiche un avertissement, car le PC crée lui-même son certificat.
 
 ---
 
 ## 📄 Licence
 Ce projet est un logiciel libre distribué sous licence **GNU General Public License v3.0 (GPL-3.0)**. Voir le fichier [`LICENSE`](LICENSE) pour plus de détails.
+
+La version Windows contient [FFmpeg](https://ffmpeg.org), sous licence LGPL 2.1 ou ultérieure, compilé par [`installer/ffmpeg/build.sh`](installer/ffmpeg/build.sh). Son code source est joint à chaque version.

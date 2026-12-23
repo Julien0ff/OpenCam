@@ -295,6 +295,16 @@ const CAMERA_PAGE_HTML: &str = r##"<!DOCTYPE html>
         <h1>OpenCam Direct</h1>
         <p>Touchez le bouton pour démarrer la diffusion de votre caméra vers l’ordinateur.</p>
         <button id="start-btn">Démarrer la caméra</button>
+        <a id="app-link" hidden style="display:none; margin-top:20px; padding:12px; color:#ECEDEE">J'ai l'app Android : l'ouvrir</a>
+        <script>
+            // Le QR code porte de quoi associer l'app, au cas où il est lu par l'appareil photo
+            if (/Android/i.test(navigator.userAgent) && location.hash.includes("k=")) {
+                const link = document.getElementById("app-link");
+                link.href = "opencam://pair#a=" + location.host + "&" + location.hash.slice(1);
+                link.hidden = false;
+                link.style.display = "inline-block";
+            }
+        </script>
     </div>
 
     <div id="video-container">

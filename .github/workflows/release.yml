@@ -15,6 +15,27 @@ permissions:
   contents: write
 
 jobs:
+  windows-decoder:
+    name: Décodeur vidéo Windows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: decoder
+          key: ffmpeg-windows-${{ hashFiles('installer/ffmpeg/build.sh') }}
+      - name: Build reduced ffmpeg
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64 nasm
+          installer/ffmpeg/build.sh decoder
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-decoder
+          path: decoder
+
   build-desktop-linux:
     name: Build Desktop (Linux x86_64)
     runs-on: ubuntu-latest
@@ -54,6 +75,7 @@ jobs:
 
   build-desktop-windows:
     name: Build Desktop (Windows x86_64)
+    needs: windows-decoder
     runs-on: windows-latest
     env:
       OPENCAM_VERSION: ${{ github.event.inputs.tag_name || github.ref_name }}
@@ -69,6 +91,11 @@ jobs:
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-decoder
+          path: decoder
+
       - name: Build Release Binary
         run: cargo build --release --package app-desktop --target x86_64-pc-windows-msvc
 
@@ -77,99 +104,58 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path dist
           $exe = "$PWD/target/x86_64-pc-windows-msvc/release/app-desktop.exe"
-          Copy-Item $exe dist/opencam-studio-windows-x86_64.exe
-          & "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe" /Q "/DAppVersion=$env:OPENCAM_VERSION" "/DSourceExe=$exe" "/O$PWD/dist" installer/windows/opencam.iss
+          # Version sans installation : le programme et son décodeur vidéo
+          New-Item -ItemType Directory portable/OpenCam | Out-Null
+          Copy-Item $exe portable/OpenCam/OpenCam.exe
+          Copy-Item decoder/opencam-ffmpeg.exe, decoder/LICENSE-FFmpeg.txt, LICENSE portable/OpenCam/
+          Compress-Archive portable/OpenCam dist/opencam-studio-windows-x86_64.zip
+          # La licence de ffmpeg demande de fournir aussi son code source
+          Copy-Item decoder/ffmpeg-*.tar.xz dist/
+          & "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe" /Q "/DAppVersion=$env:OPENCAM_VERSION" "/DSourceExe=$exe" "/DDecoderDir=$PWD/decoder" "/O$PWD/dist" installer/windows/opencam.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup a échoué" }
 
       - name: Upload Windows Artifact
         uses: actions/upload-artifact@v4
         with:
           name: opencam-studio-windows-x86_64
-          path: dist/*.exe
+          path: dist/*
 
-  build-mobile-android:
-    name: Build Mobile (Android ARM64)
+  build-android:
+    name: Build Android app
     runs-on: ubuntu-latest
+    env:
+      OPENCAM_VERSION: ${{ github.event.inputs.tag_name || github.ref_name }}
+      KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Java JDK
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '17'
-
-      - name: Set up Android NDK
-        uses: nttld/setup-ndk@v1
-        with:
-          ndk-version: r25c
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android, armv7-linux-androideabi
-
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk
-
-      - name: Build Native Android Libraries (.so)
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test
+        working-directory: android
+        run: ./gradlew --console=plain testDebugUnitTest
+      # Sans la clé, l'APK est signé et ajouté à la main (voir android/README.md)
+      - name: Build signed APK
+        if: env.KEYSTORE != ''
+        working-directory: android
+        env:
+          OPENCAM_KEYSTORE: ${{ runner.temp }}/opencam.jks
+          OPENCAM_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          mkdir -p crates/app-mobile/android/app/src/main/jniLibs/arm64-v8a
-          cargo ndk -t arm64-v8a -o crates/app-mobile/android/app/src/main/jniLibs build --release --package app-mobile --lib
-
-      - name: Build and Sign Android APK
-        run: |
-          # 1. Debug Keystore
-          mkdir -p ~/.android
-          if [ ! -f ~/.android/debug.keystore ]; then
-            keytool -genkey -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          fi
-
-          # 2. Locate Android Build Tools & Platform JAR
-          ZIPALIGN=$(find "$ANDROID_HOME/build-tools" -name zipalign 2>/dev/null | sort -V | tail -n 1)
-          if [ -z "$ZIPALIGN" ] || [ ! -x "$ZIPALIGN" ]; then
-            sudo apt-get update && sudo apt-get install -y zipalign
-            ZIPALIGN=$(which zipalign)
-          fi
-
-          AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1)
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
-          PLATFORM_JAR=$(find "$ANDROID_HOME/platforms" -name "android.jar" 2>/dev/null | sort -V | tail -n 1)
-
-          echo "AAPT2: $AAPT2"
-          echo "ZIPALIGN: $ZIPALIGN"
-          echo "APKSIGNER: $APKSIGNER"
-          echo "PLATFORM_JAR: $PLATFORM_JAR"
-
-          # 3. Create Base Package from AndroidManifest.xml
-          "$AAPT2" link -I "$PLATFORM_JAR" --min-sdk-version 24 --target-sdk-version 34 --manifest crates/app-mobile/android/AndroidManifest.xml -o unaligned.apk
-
-          # 4. Inject native library into unaligned.apk
-          python3 -c "
-          import zipfile
-          with zipfile.ZipFile('unaligned.apk', 'a', compression=zipfile.ZIP_DEFLATED) as zf:
-              zf.write('crates/app-mobile/android/app/src/main/jniLibs/arm64-v8a/libapp_mobile.so', 'lib/arm64-v8a/libapp_mobile.so')
-          "
-
-          # 5. Zipalign (4-byte boundary)
-          "$ZIPALIGN" -v -f 4 unaligned.apk aligned.apk
-
-          # 6. Sign APK with apksigner (v1, v2, v3 schemes)
-          "$APKSIGNER" sign --ks ~/.android/debug.keystore --ks-pass pass:android --key-pass pass:android --out opencam-mobile-android-arm64.apk aligned.apk
-
-          # 7. Verify APK
-          "$APKSIGNER" verify -v opencam-mobile-android-arm64.apk
-
-      - name: Upload Android Artifact
-        uses: actions/upload-artifact@v4
+          echo "$KEYSTORE" | base64 -d > "$OPENCAM_KEYSTORE"
+          ./gradlew --console=plain assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk ../OpenCam-Android.apk
+      - uses: actions/upload-artifact@v4
+        if: env.KEYSTORE != ''
         with:
-          name: opencam-mobile-android-arm64
-          path: opencam-mobile-android-arm64.apk
+          name: OpenCam-Android
+          path: OpenCam-Android.apk
 
   create-github-release:
     name: Create GitHub Release
-    needs: [build-desktop-linux, build-desktop-windows, build-mobile-android]
+    needs: [build-desktop-linux, build-desktop-windows, build-android]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     steps:
@@ -180,6 +166,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: release-assets
+          pattern: '[oO]pen*'
           merge-multiple: true
 
       - name: Compute SHA-256 Checksums
@@ -201,25 +188,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cat << 'EOF' > release_notes.md
-          ## OpenCam Release ${{ steps.tag_info.outputs.TAG }}
-
-          Suite webcam virtuelle 100% Rust multiplateforme à ultra-faible latence (< 20ms LAN).
-
-          ### Nouveautés & Correctifs
-          - **Mode Sans Application :** Serveur Web QR-Code direct pour transformer n'importe quel iPhone ou smartphone Android en webcam via navigateur (Safari/Chrome).
-          - **Régie Broadcast Multi-Cam :** Commutation instantanée 1-clic avec bus Tally (Program / Preview).
-          - **Center Stage IA :** Suivi dynamique du visage avec auto-zoom proportionnel à la distance du sujet.
-          - **Sortie Système :** Injection directe dans `/dev/video10` (Linux v4l2loopback) et Windows Media Foundation.
-          - **Réseau :** Découverte mDNS automatique et transport vidéo UDP avec réassembleur drop-on-late.
-
-          ### Fichiers de Release
-          - Linux x86_64 : `opencam-desktop-linux-x86_64.tar.gz`
-          - Windows x86_64 : `OpenCam-Setup.exe` (Installateur, conseillé)
-          - Windows x86_64 : `opencam-studio-windows-x86_64.exe` (Version sans installation)
-          - Android ARM64 : `opencam-mobile-android-arm64.apk` (APK installable directement, SDK 34)
-          - Empreintes cryptographiques : `SHA256SUMS.txt`
-          EOF
+          TAG="${{ steps.tag_info.outputs.TAG }}"
+          notes="docs/releases/$TAG.md"
+          [ -f "$notes" ] || { echo "OpenCam $TAG" > notes.md; notes=notes.md; }
+          # Tant que l'app Android manque, la version reste en brouillon
+          draft=""; [ -f release-assets/OpenCam-Android.apk ] || draft="--draft"
 
           if gh release view "${{ steps.tag_info.outputs.TAG }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             echo "Release exists, updating assets..."
@@ -228,6 +201,6 @@ jobs:
             gh release create "${{ steps.tag_info.outputs.TAG }}" release-assets/* \
               --repo "${{ github.repository }}" \
               --title "OpenCam ${{ steps.tag_info.outputs.TAG }}" \
-              --notes-file release_notes.md
+              --notes-file "$notes" $draft
           fi
 

@@ -4,7 +4,6 @@ members = [
     "crates/core-protocol",
     "crates/camera-capture",
     "crates/vcam-sink",
-    "crates/app-mobile",
     "crates/app-desktop",
 ]
 
