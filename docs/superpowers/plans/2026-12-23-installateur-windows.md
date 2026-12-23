@@ -27,12 +27,12 @@
 - [x] 3. Icône et informations de version de l'exécutable.
 - [x] 4. `installer/windows/opencam.iss`.
 - [x] 5. Essai sous Wine : installation, mise à jour, désinstallation, dossier accentué.
-- [ ] 6. CI : même essai sur un vrai Windows, et caméra vue par DirectShow. Publication de `OpenCam-Setup.exe`.
+- [x] 6. CI : même essai sur un vrai Windows, et caméra vue par DirectShow. Publication de `OpenCam-Setup.exe`.
 - [x] 7. README et page de téléchargement.
 
 ## Constats
 
-- Tâche 6 écrite mais pas encore exécutée : il faut pousser la branche.
+- Tâche 6 : installation, mise à jour, désinstallation et caméra DirectShow vérifiées sur Windows Server 2025 (CI du 23 décembre 2026). Discord et OBS restent à essayer.
 - Wine n'expose pas à DirectShow une caméra enregistrée par utilisateur. L'ouverture de la caméra n'y a été vérifiée qu'avec un enregistrement pour toute la machine.
 - Wine relie son Bureau et ses menus à ceux du système : désactiver `winemenubuilder.exe` et remplacer les liens avant tout essai.
 - Le site ne doit être mis en ligne qu'après la publication de la version qui contient `OpenCam-Setup.exe`.

@@ -47,3 +47,25 @@ jobs:
         run: |
           cargo build --package app-desktop
           ./installer/windows/test-installer.ps1 -SourceExe "$PWD/target/debug/app-desktop.exe"
+
+  windows-setup:
+    name: Installateur Windows à essayer
+    runs-on: windows-latest
+    env:
+      OPENCAM_VERSION: essai-${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build installer
+        shell: pwsh
+        run: |
+          cargo build --release --package app-desktop --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "Compilation échouée" }
+          $exe = "$PWD/target/x86_64-pc-windows-msvc/release/app-desktop.exe"
+          & "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe" /Q "/DAppVersion=$env:OPENCAM_VERSION" "/DSourceExe=$exe" "/O$PWD/dist" installer/windows/opencam.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup a échoué" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenCam-Setup
+          path: dist/OpenCam-Setup.exe
