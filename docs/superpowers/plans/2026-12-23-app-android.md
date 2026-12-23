@@ -40,5 +40,5 @@ QR code : `https://IP:8766/#k=<empreinte>&c=<code>&n=<nom du PC>`. Le navigateur
 - [x] 3. PC : liaison `/app`, liste des téléphones associés, test de bout en bout.
 - [x] 4. Android : projet, association, accueil, caméra, encodage, adaptation du débit.
 - [x] 5. Essai sur émulateur avec une vraie superposition, relié au vrai PC.
-- [ ] 6. ffmpeg réduit pour Windows, installateur, CI.
-- [ ] 7. Version 26.13.
+- [x] 6. ffmpeg réduit pour Windows, installateur, CI.
+- [x] 7. Version 26.13.
